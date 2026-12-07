@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sing-box Multi-Protocol Tools · Linux VPS 多协议运维脚本</title>
+  <meta name="description" content="面向 Linux VPS 的多协议一键部署与运维脚本套件，统一管理 VLESS REALITY、AnyTLS、Hysteria 2、Shadowsocks、HTTP/SOCKS 与家宽落地中转，内置零回源伪装与一键安全自查。">
+  <style>
+    /* hallmark v2.0.0 · genre: modern-minimal · theme: paper-ink-rust */
+    /* critique: editorial developer-tool page, zero gradients, zero invented metrics, real command & diagrams */
+    :root {
+      --bg-page: #f8f8f6;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f1f3f6;
+      --bg-code: #181c24;
+      --ink-primary: #181c24;
+      --ink-secondary: #4b5563;
+      --ink-muted: #6b7280;
+      --ink-inverse: #f8f9fb;
+      --border-default: #e2e5ec;
+      --border-strong: #cbd2df;
+      --accent-primary: #c2410c;
+      --accent-primary-hover: #9a3412;
+      --accent-soft: #fff7ed;
+      --safe-primary: #0f766e;
+      --safe-soft: #ecfdf5;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --max-w: 1080px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow-x: clip;
+      background-color: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent-primary);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent-primary);
+      outline-offset: 2px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Header */
+    .site-header {
+      border-bottom: 1px solid var(--border-default);
+      background-color: var(--bg-surface);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 60px;
+      gap: 16px;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .brand-ver {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      margin-left: 8px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+    }
+
+    .nav-links a {
+      color: var(--ink-secondary);
+    }
+
+    .nav-links a:hover {
+      color: var(--ink-primary);
+      text-decoration: none;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 56px 0 48px;
+      border-bottom: 1px solid var(--border-default);
+      background-color: var(--bg-surface);
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 40px;
+      align-items: start;
+    }
+
+    .hero h1 {
+      margin: 0 0 16px;
+      font-size: clamp(28px, 3.6vw, 40px);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      overflow-wrap: break-word;
+      min-width: 0;
+    }
+
+    .hero-lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--ink-secondary);
+      max-width: 56ch;
+    }
+
+    .cmd-box {
+      background-color: var(--bg-code);
+      color: var(--ink-inverse);
+      border-radius: var(--radius-md);
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border: 1px solid var(--border-strong);
+    }
+
+    .cmd-code {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.5;
+      overflow-x: auto;
+      white-space: nowrap;
+      color: var(--ink-inverse);
+    }
+
+    .btn-copy {
+      flex-shrink: 0;
+      background-color: var(--accent-primary);
+      color: var(--ink-inverse);
+      border: 0;
+      border-radius: var(--radius-sm);
+      padding: 10px 16px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 140ms ease;
+    }
+
+    .btn-copy:hover {
+      background-color: var(--accent-primary-hover);
+    }
+
+    .hero-meta {
+      margin-top: 12px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .hero-panel {
+      background-color: var(--bg-page);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 20px;
+    }
+
+    .hero-panel h2 {
+      margin: 0 0 12px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .spec-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+
+    .spec-list li {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-default);
+    }
+
+    .spec-list li:last-child {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    .spec-key {
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    .spec-val {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--ink-primary);
+      text-align: right;
+    }
+
+    /* Sections */
+    .section {
+      padding: 52px 0;
+      border-bottom: 1px solid var(--border-default);
+    }
+
+    .section-head {
+      margin-bottom: 24px;
+    }
+
+    .section-head h2 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      letter-spacing: -0.015em;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--ink-secondary);
+      font-size: 14.5px;
+    }
+
+    /* Interactive Selector */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .filter-btn {
+      background-color: var(--bg-surface);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      padding: 10px 16px;
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      cursor: pointer;
+      transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+    }
+
+    .filter-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--ink-primary);
+    }
+
+    .filter-btn[aria-pressed="true"] {
+      background-color: var(--accent-soft);
+      border-color: var(--accent-primary);
+      color: var(--accent-primary);
+      font-weight: 600;
+    }
+
+    .proto-table-wrap {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border-default);
+      vertical-align: top;
+    }
+
+    th {
+      background-color: var(--bg-subtle);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    tr.is-match {
+      background-color: var(--accent-soft);
+    }
+
+    tr.is-dim {
+      opacity: 0.45;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+
+    /* Diagrams */
+    .diagram-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .diagram-frame {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 16px;
+    }
+
+    .diagram-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: var(--radius-sm);
+    }
+
+    .diagram-panel[hidden] {
+      display: none;
+    }
+
+    /* Security Guardrails */
+    .guard-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .guard-item {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 20px 22px;
+    }
+
+    .guard-item h3 {
+      margin: 0 0 8px;
+      font-size: 15.5px;
+      color: var(--safe-primary);
+    }
+
+    .guard-item p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    /* Footer */
+    .site-footer {
+      padding: 32px 0;
+      background-color: var(--bg-surface);
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    @media (max-width: 820px) {
+      .hero-grid, .guard-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .nav-links {
+        gap: 12px;
+        font-size: 13px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        Sing-box Multi-Protocol Tools
+        <span class="brand-ver">v2.4.0</span>
+      </div>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#protocols">协议选型</a>
+        <a href="#architecture">架构与拓扑</a>
+        <a href="#security">反滥用安全</a>
+        <a href="https://github.com/everett7623/hy2" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <h1>一套独立脚本，统一管理 Linux VPS 多协议节点</h1>
+          <p class="hero-lead">
+            覆盖 VLESS REALITY、AnyTLS、Hysteria 2、Shadowsocks-Rust、HTTP/SOCKS 与家宽落地中转。内置零回源伪装、防 Cloudflare 回落拦截与一键安全自查。
+          </p>
+          <div class="cmd-box">
+            <code class="cmd-code" id="install-cmd">bash &lt;(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/install.sh)</code>
+            <button type="button" class="btn-copy" id="copy-btn">复制命令</button>
+          </div>
+          <p class="hero-meta">
+            首次安装自动注册快捷命令 <code class="mono">sb</code> · 建议先在测试 VPS 验证并在云安全组放行端口。
+          </p>
+        </div>
+
+        <aside class="hero-panel" aria-label="环境与交付摘要">
+          <h2>运行基线</h2>
+          <ul class="spec-list">
+            <li><span class="spec-key">系统支持</span><span class="spec-val">Debian / Ubuntu / Alpine / RHEL</span></li>
+            <li><span class="spec-key">服务管理</span><span class="spec-val">systemd / OpenRC</span></li>
+            <li><span class="spec-key">脚本结构</span><span class="spec-val">零共享库独立 Bash</span></li>
+            <li><span class="spec-key">共享核心</span><span class="spec-val">sing-box (&gt;= 1.12.10)</span></li>
+            <li><span class="spec-key">验证方式</span><span class="spec-val">离线单测 + 失败回滚</span></li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="protocols">
+      <div class="container">
+        <div class="section-head">
+          <h2>协议选型对照</h2>
+          <p>按你的实际网络环境筛选适合的协议方案，脚本均为独立文件，按需安装互不干扰。</p>
+        </div>
+
+        <div class="filter-bar" role="group" aria-label="场景筛选">
+          <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">全部协议</button>
+          <button type="button" class="filter-btn" data-filter="tcp" aria-pressed="false">日常主力 / 禁 UDP</button>
+          <button type="button" class="filter-btn" data-filter="udp" aria-pressed="false">高带宽 / 弱网 UDP</button>
+          <button type="button" class="filter-btn" data-filter="residential" aria-pressed="false">家宽 / 住宅 IP 出口</button>
+          <button type="button" class="filter-btn" data-filter="ipv6" aria-pressed="false">纯 IPv6 / EUserv</button>
+        </div>
+
+        <div class="proto-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>协议方案</th>
+                <th>脚本文件</th>
+                <th>传输层</th>
+                <th>核心特点与安全策略</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-tags="tcp">
+                <td><strong>VLESS REALITY + Vision</strong></td>
+                <td class="mono">vless.sh</td>
+                <td class="mono">TCP</td>
+                <td>自动生成独立私钥与 ShortID，拦截 Cloudflare/CDN 回落，内置 <span class="mono">max_time_difference: 1m</span>。</td>
+              </tr>
+              <tr data-tags="tcp">
+                <td><strong>AnyTLS</strong></td>
+                <td class="mono">anytls.sh</td>
+                <td class="mono">TCP / TLS</td>
+                <td>轻量流控与填充，支持自签证书指纹核对或 ACME 域名证书，要求 sing-box &gt;= 1.12.10。</td>
+              </tr>
+              <tr data-tags="udp">
+                <td><strong>Hysteria 2</strong></td>
+                <td class="mono">hy2.sh</td>
+                <td class="mono">UDP / QUIC</td>
+                <td>支持端口跳跃与 NAT 映射；默认 <span class="mono">masquerade: string</span> 零出站回源，避免扫描器放大告警。</td>
+              </tr>
+              <tr data-tags="tcp udp ipv6">
+                <td><strong>Shadowsocks-Rust</strong></td>
+                <td class="mono">ss.sh</td>
+                <td class="mono">TCP + UDP</td>
+                <td>支持经典 AEAD 与 SS-2022，自动 IPv6 探测与 WARP 网卡过滤，适合作为稳定备用节点。</td>
+              </tr>
+              <tr data-tags="tcp residential">
+                <td><strong>HTTP / SOCKS5 (Mixed)</strong></td>
+                <td class="mono">proxy.sh</td>
+                <td class="mono">TCP</td>
+                <td>强制用户名与强密码认证，支持可选防火墙源 IP/CIDR 白名单与原生住宅出口网卡绑定。</td>
+              </tr>
+              <tr data-tags="tcp udp residential">
+                <td><strong>家宽 / 落地中转</strong></td>
+                <td class="mono">landing.sh</td>
+                <td class="mono">WG / AnyTLS</td>
+                <td>线路机一键 SSH 部署落地机，用户态隧道零内核改动，支持落地机反向回拨与出口 IP 自动校验。</td>
+              </tr>
+              <tr data-tags="tcp residential">
+                <td><strong>Realm TCP 中转</strong></td>
+                <td class="mono">realm.sh</td>
+                <td class="mono">TCP</td>
+                <td>纯 TCP 透传转发，路径完全隔离，适合禁 UDP 且习惯传统端口中转的部署方式。</td>
+              </tr>
+              <tr data-tags="udp ipv6">
+                <td><strong>EUserv IPv6-only HY2</strong></td>
+                <td class="mono">euservhy2.sh</td>
+                <td class="mono">UDP (IPv6)</td>
+                <td>独立处理 NAT64 DNS、纯 IPv6 下载回退，默认采用零回源静态伪装。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <h2>系统架构与中转拓扑</h2>
+          <p>清晰划分统一入口、共享 sing-box 核心与独立协议边界，确保升级回滚可控、中转链路零内核污染。</p>
+        </div>
+
+        <div class="diagram-tabs" role="tablist" aria-label="架构视图切换">
+          <button type="button" class="filter-btn" role="tab" id="tab-arch" aria-selected="true" aria-controls="panel-arch" aria-pressed="true">统一架构与安全边界</button>
+          <button type="button" class="filter-btn" role="tab" id="tab-relay" aria-selected="false" aria-controls="panel-relay" aria-pressed="false">家宽 / 落地中转拓扑</button>
+        </div>
+
+        <div class="diagram-frame">
+          <div id="panel-arch" class="diagram-panel" role="tabpanel" aria-labelledby="tab-arch">
+            <img src="assets/diagrams/multi-protocol-architecture.svg" alt="Sing-box Multi-Protocol Tools 统一架构与安全边界图">
+          </div>
+          <div id="panel-relay" class="diagram-panel" role="tabpanel" aria-labelledby="tab-relay" hidden>
+            <img src="assets/diagrams/relay-landing-topology.svg" alt="家宽与落地中转双模式拓扑图">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="security">
+      <div class="container">
+        <div class="section-head">
+          <h2>反滥用与安全基线（Open Proxy / 高频回源防护）</h2>
+          <p>针对公网扫描器利用开放代理或错误伪装回落制造高频回源、触发机房 Abuse 告警的风险，脚本从默认配置与事后排查两层建立护栏。</p>
+        </div>
+
+        <div class="guard-grid">
+          <article class="guard-item">
+            <h3>1. Hysteria 2 默认零回源伪装</h3>
+            <p><span class="mono">hy2.sh</span> 与 <span class="mono">euservhy2.sh</span> 默认生成 <span class="mono">masquerade.type: string</span>（404 静态响应），完全不向外发起反向代理回源请求；若手动启用 <span class="mono">proxy</span> 模式，会自动检测并警告 Cloudflare CDN 目标。</p>
+          </article>
+
+          <article class="guard-item">
+            <h3>2. REALITY 拦截 Cloudflare 回落</h3>
+            <p><span class="mono">vless.sh</span> 与 <span class="mono">landing.sh</span> 每次安装独立生成私钥与 ShortID，自定义 SNI 自动检测响应头拦截 Cloudflare/公共 CDN 域名，并启用 <span class="mono">max_time_difference: 1m</span>。</p>
+          </article>
+
+          <article class="guard-item">
+            <h3>3. HTTP/SOCKS5 强认证与源 IP 白名单</h3>
+            <p><span class="mono">proxy.sh</span> 强制用户名与至少 8 位随机密码，绝不开放无认证代理；安装时支持直接配置防火墙来源 IP/CIDR 白名单，缩小公网暴露面。</p>
+          </article>
+
+          <article class="guard-item">
+            <h3>4. 内置一键安全与滥用自查</h3>
+            <p>运行 <span class="mono">sb</span> 进入「系统检测 / BBR 优化」→「安全与滥用自查」，一键完成监听端口审计、ESTABLISHED 外部连接 Top 10 远端 IP 统计与本机配置文件合规扫描。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>Sing-box Multi-Protocol Tools · MIT License</div>
+      <div>
+        <a href="https://github.com/everett7623/hy2" target="_blank" rel="noopener noreferrer">仓库源码</a>
+        &nbsp;/&nbsp;
+        <a href="https://github.com/everett7623/hy2/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">架构文档</a>
+        &nbsp;/&nbsp;
+        <a href="https://nodeloc.com" target="_blank" rel="noopener noreferrer">推荐社区</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var copyBtn = document.getElementById('copy-btn');
+      var cmdEl = document.getElementById('install-cmd');
+      if (copyBtn && cmdEl) {
+        copyBtn.addEventListener('click', function () {
+          var text = cmdEl.textContent.trim();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              copyBtn.textContent = '已复制';
+              setTimeout(function () { copyBtn.textContent = '复制命令'; }, 1800);
+            });
+          }
+        });
+      }
+
+      var filterBtns = document.querySelectorAll('.filter-bar .filter-btn');
+      var rows = document.querySelectorAll('#protocols tbody tr');
+      filterBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var target = btn.getAttribute('data-filter');
+          filterBtns.forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+          rows.forEach(function (row) {
+            var tags = (row.getAttribute('data-tags') || '').split(' ');
+            if (target === 'all') {
+              row.classList.remove('is-match', 'is-dim');
+            } else if (tags.indexOf(target) !== -1) {
+              row.classList.add('is-match');
+              row.classList.remove('is-dim');
+            } else {
+              row.classList.add('is-dim');
+              row.classList.remove('is-match');
+            }
+          });
+        });
+      });
+
+      var tabArch = document.getElementById('tab-arch');
+      var tabRelay = document.getElementById('tab-relay');
+      var panelArch = document.getElementById('panel-arch');
+      var panelRelay = document.getElementById('panel-relay');
+      function switchTab(activeTab, inactiveTab, showPanel, hidePanel) {
+        activeTab.setAttribute('aria-selected', 'true');
+        activeTab.setAttribute('aria-pressed', 'true');
+        inactiveTab.setAttribute('aria-selected', 'false');
+        inactiveTab.setAttribute('aria-pressed', 'false');
+        showPanel.hidden = false;
+        hidePanel.hidden = true;
+      }
+      if (tabArch && tabRelay && panelArch && panelRelay) {
+        tabArch.addEventListener('click', function () { switchTab(tabArch, tabRelay, panelArch, panelRelay); });
+        tabRelay.addEventListener('click', function () { switchTab(tabRelay, tabArch, panelRelay, panelArch); });
+      }
+    })();
+  </script>
+</body>
+</html>

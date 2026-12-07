@@ -1,5 +1,7 @@
 # 脚本架构说明
 
+![Sing-box Multi-Protocol Tools 架构与安全边界](assets/diagrams/multi-protocol-architecture.svg)
+
 ## 设计原则
 
 1. **零依赖运行**：每个 .sh 文件完全独立，无 `source`/`include`，无共享库

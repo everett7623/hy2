@@ -1,13 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 作者：everettlabs
-# 版本：v2.3.1
+# 版本：v2.4.0
 # GitHub: https://github.com/everett7623/hy2
-# 博客    : https://seedloc.com
-# 测评    : https://vpsknow.com
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-11-12
+# 更新日期: 2026-12-07
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: KVM / 独立服务器 / OpenVZ / LXC（用户态 WireGuard，不依赖内核模块）
@@ -572,6 +569,20 @@ select_reality_target() {
     return 1
 }
 
+is_cloudflare_sni() {
+    local _host="$1" _port="${2:-443}" _lower _headers
+    _lower=$(printf '%s' "$_host" | tr '[:upper:]' '[:lower:]')
+    case "$_lower" in
+        cloudflare.com|*.cloudflare.com|cloudflare.net|*.cloudflare.net|workers.dev|*.workers.dev|pages.dev|*.pages.dev)
+            return 0
+            ;;
+    esac
+    command -v curl >/dev/null 2>&1 || return 1
+    _headers=$(curl --noproxy '*' -sSI --connect-timeout 4 --max-time 6 "https://${_host}:${_port}/" 2>/dev/null || true)
+    [ -z "$_headers" ] && return 1
+    printf '%s\n' "$_headers" | grep -qiE '^(cf-ray|cf-cache-status|cf-mitigated):|^server:[[:space:]]*cloudflare'
+}
+
 choose_reality_target() {
     local _port="${1:-443}" _choice _candidate
     validate_port "$_port" || return 1
@@ -602,6 +613,11 @@ choose_reality_target() {
                     fi
                     echo -e "${YELLOW}正在验证 ${_candidate}:${_port} 的 TLS 1.3 与当前地址族可达性...${PLAIN}"
                     if reality_target_usable_for_family "$_candidate" "$_port"; then
+                        if is_cloudflare_sni "$_candidate" "$_port"; then
+                            echo -e "${RED}[安全拦截] ${_candidate} 位于 Cloudflare CDN 之后，禁止作为 REALITY 回落目标！${PLAIN}"
+                            echo -e "${YELLOW}提示：将 REALITY 回落指向 Cloudflare/公共 CDN 易被机房判定为高频回源/开放代理滥用，请更换非 CDN 目标站点。${PLAIN}"
+                            continue
+                        fi
                         SERVER_NAME="$_candidate"
                         echo -e "${GREEN}✓ SNI 验证通过: ${SERVER_NAME}:${_port}${PLAIN}"
                         return 0
@@ -1828,7 +1844,8 @@ CFG
             }
           },
           "private_key": "${REALITY_PRIVATE_KEY}",
-          "short_id": ["${SHORT_ID}"]
+          "short_id": ["${SHORT_ID}"],
+          "max_time_difference": "1m"
         }
       }
     },
@@ -4966,14 +4983,11 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.3.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.4.0${PLAIN}"
         echo -e "  ${DIM}线路机 + 落地机 / 家宽机（sing-box WireGuard）${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
-        echo -e "  作者    : ${YELLOW}everettlabs${PLAIN}"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
-        echo -e "  博客     : https://seedloc.com"
-        echo -e "  测评     : https://vpsknow.com"
         echo -e "  推荐社区 : https://nodeloc.com"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
         echo -e "  本机角色: ${_role_text}"

@@ -2,13 +2,10 @@
 #====================================================================================
 # 项目：Sing-box Multi-Protocol Tools — 一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 作者：everettlabs
-# 版本：v2.3.1
+# 版本：v2.4.0
 # GitHub  : https://github.com/everett7623/hy2
-# 博客    : https://seedloc.com
-# 测评    : https://vpsknow.com
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-11-12
+# 更新日期: 2026-12-07
 #====================================================================================
 
 # ============================================================
@@ -605,13 +602,25 @@ print_rule() {
 
 # 菜单项：编号做成色块、文字加粗；没有颜色（NO_COLOR / 输出重定向）时退回原来的 [n] 文字。
 # 有两位数编号的菜单在函数里设 local MENU_KEY_WIDTH=2，各项文字才能对齐。
+# 第三个参数是行内说明（暗色）。不足 72 列时不打印，避免手机 SSH 折行把菜单撑乱。
 menu_item() {
-    local _key="$1" _text="$2" _block="$KEY_BLOCK"
+    local _key="$1" _text="$2" _hint="${3:-}" _block="$KEY_BLOCK"
     [ "$_key" = "0" ] && _block="$KEY_BLOCK_EXIT"
+    if [ -n "$_hint" ] && [ "$(term_cols)" -lt 72 ]; then
+        _hint=""
+    fi
     if [ -n "$_block" ]; then
-        printf '  %b %*s %b %b%s%b\n' "$_block" "${MENU_KEY_WIDTH:-1}" "$_key" "$PLAIN" "$BOLD" "$_text" "$PLAIN"
+        if [ -n "$_hint" ]; then
+            printf '  %b %*s %b %b%s%b  %b%s%b\n' "$_block" "${MENU_KEY_WIDTH:-1}" "$_key" "$PLAIN" "$BOLD" "$_text" "$PLAIN" "$DIM" "$_hint" "$PLAIN"
+        else
+            printf '  %b %*s %b %b%s%b\n' "$_block" "${MENU_KEY_WIDTH:-1}" "$_key" "$PLAIN" "$BOLD" "$_text" "$PLAIN"
+        fi
     else
-        printf '  [%s] %s\n' "$_key" "$_text"
+        if [ -n "$_hint" ]; then
+            printf '  [%s] %s  %s\n' "$_key" "$_text" "$_hint"
+        else
+            printf '  [%s] %s\n' "$_key" "$_text"
+        fi
     fi
 }
 
@@ -651,7 +660,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.3.1${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.4.0${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -668,27 +677,82 @@ show_header() {
         echo -e "$_title"
         [ -n "$_state" ] && echo -e "  ${_state}"
     fi
-    echo -e "  ${DIM}作者${PLAIN} ${WHITE}everettlabs${PLAIN}  ${DIM}${GLYPH_VBAR} 项目${PLAIN} ${YELLOW}github.com/everett7623/hy2${PLAIN}"
-    echo -e "  ${DIM}站点${PLAIN} ${SKYBLUE}seedloc.com${PLAIN} ${DIM}博客 ${GLYPH_VBAR}${PLAIN} ${SKYBLUE}vpsknow.com${PLAIN} ${DIM}测评 ${GLYPH_VBAR}${PLAIN} ${SKYBLUE}nodeloc.com${PLAIN} ${DIM}推荐社区${PLAIN}"
+    if [ "$(term_cols)" -ge 72 ]; then
+        echo -e "  ${DIM}项目${PLAIN} ${YELLOW}github.com/everett7623/hy2${PLAIN}  ${DIM}${GLYPH_MID}${PLAIN}  ${DIM}推荐社区${PLAIN} ${SKYBLUE}nodeloc.com${PLAIN}"
+    else
+        echo -e "  ${DIM}项目${PLAIN} ${YELLOW}github.com/everett7623/hy2${PLAIN}"
+        echo -e "  ${DIM}推荐社区${PLAIN} ${SKYBLUE}nodeloc.com${PLAIN}"
+    fi
     print_rule 1
 }
 
+# 首页协议徽标。长状态里的版本号留给系统检测和服务管理，这里只留运行 / 停止 / 未装。
+# 未安装用暗色空心点：八行红色「未安装」会把真正在运行的绿色淹没。
+status_chip() {
+    local _s="$1"
+    case "$_s" in
+        *运行中*) printf '%b%s 运行%b' "$GREEN" "$GLYPH_DOT" "$PLAIN" ;;
+        *已停止*) printf '%b%s 停止%b' "$YELLOW" "$GLYPH_DOT" "$PLAIN" ;;
+        *纯\ IPv6*) printf '%b%s 纯v6%b' "$CYAN" "$GLYPH_DOT" "$PLAIN" ;;
+        *双栈*) printf '%b%s 双栈%b' "$SKYBLUE" "$GLYPH_DOT" "$PLAIN" ;;
+        *不适用*) printf '%b%s 不适用%b' "$DIM" "$GLYPH_HOLLOW" "$PLAIN" ;;
+        *) printf '%b%s 未装%b' "$DIM" "$GLYPH_HOLLOW" "$PLAIN" ;;
+    esac
+}
+
+# 名字按 7 个显示列手写补齐（「家宽」占 4 列，其余为 ASCII），后面跟短状态。
+node_chip() {
+    printf '%b%s%b %s' "$BOLD" "$1" "$PLAIN" "$(status_chip "$2")"
+}
+
+print_node_board() {
+    local _sep
+    _sep=$(printf '  %b|%b  ' "$DIM" "$PLAIN")
+    printf '  %s%s%s%s%s%s%s\n' \
+        "$(node_chip 'VLESS  ' "$VLESS_STATUS")" "$_sep" \
+        "$(node_chip 'AnyTLS ' "$ANYTLS_STATUS")" "$_sep" \
+        "$(node_chip 'HY2    ' "$HY2_STATUS")" "$_sep" \
+        "$(node_chip 'SS     ' "$SS_STATUS")"
+    printf '  %s%s%s%s%s%s%s\n' \
+        "$(node_chip 'HTTP   ' "$PROXY_STATUS")" "$_sep" \
+        "$(node_chip '家宽   ' "$LANDING_STATUS")" "$_sep" \
+        "$(node_chip 'Realm  ' "$REALM_STATUS")" "$_sep" \
+        "$(node_chip 'EUserv ' "$EUSERV_STATUS")"
+}
+
 # 调用前需先 get_status（main_menu 每轮刷新都会调用）。
+# 宽屏收成三行机器信息加两行协议徽标；窄屏仍逐行展开，版本号不会被挤掉。
 show_status_summary() {
-    echo -e "  ${YELLOW}${BOLD}环境概览${PLAIN}"
-    echo -e "  ${DIM}IPv4${PLAIN} ${WHITE}${NET_IPV4}${PLAIN}  ${DIM}IPv6${PLAIN} ${WHITE}${NET_IPV6}${PLAIN}"
-    echo -e "  ${DIM}系统${PLAIN} ${WHITE}${OS_INFO} ${ARCH_INFO}${PLAIN}"
-    echo -e "  ${DIM}内核${PLAIN} ${WHITE}${KERNEL_INFO}${PLAIN}  ${DIM}BBR${PLAIN} ${WHITE}${BBR_STATUS}${PLAIN}"
+    local _bbr_color="$GREEN" _v4_color="$WHITE" _v6_color="$WHITE"
+    case "${BBR_STATUS:-}" in
+        disabled*) _bbr_color="$YELLOW" ;;
+    esac
+    [ "${NET_IPV4:-无}" = "无" ] && _v4_color="$DIM"
+    [ "${NET_IPV6:-无}" = "无" ] && _v6_color="$DIM"
+    printf '  %b%-6s%b %b%s (%s)%b\n' "$SKYBLUE" "OS" "$PLAIN" "$WHITE" "${OS_INFO:-unknown}" "${ARCH_INFO:-}" "$PLAIN"
+    printf '  %b%-6s%b %b%s%b  %b|%b  %b%s%b %b%s%b\n' \
+        "$SKYBLUE" "Kernel" "$PLAIN" "$WHITE" "${KERNEL_INFO:-unknown}" "$PLAIN" \
+        "$DIM" "$PLAIN" \
+        "$SKYBLUE" "BBR" "$PLAIN" "$_bbr_color" "${BBR_STATUS:-unknown}" "$PLAIN"
+    printf '  %b%-6s%b %b%s%b  %b|%b  %b%s%b %b%s%b\n' \
+        "$SKYBLUE" "IPv4" "$PLAIN" "$_v4_color" "${NET_IPV4:-无}" "$PLAIN" \
+        "$DIM" "$PLAIN" \
+        "$SKYBLUE" "IPv6" "$PLAIN" "$_v6_color" "${NET_IPV6:-无}" "$PLAIN"
     print_rule 1
-    echo -e "  ${YELLOW}${BOLD}协议状态${PLAIN}"
-    echo -e "  VLESS         $(echo -e "$VLESS_STATUS")"
-    echo -e "  AnyTLS        $(echo -e "$ANYTLS_STATUS")"
-    echo -e "  Hysteria2     $(echo -e "$HY2_STATUS")"
-    echo -e "  Shadowsocks   $(echo -e "$SS_STATUS")"
-    echo -e "  HTTP/SOCKS    $(echo -e "$PROXY_STATUS")"
-    echo -e "  家宽中转      $(echo -e "$LANDING_STATUS")"
-    echo -e "  Realm TCP     $(echo -e "$REALM_STATUS")"
-    echo -e "  EUserv HY2    $(echo -e "$EUSERV_STATUS")"
+    # 两行徽标大约 73 列；● 被当成双宽时更长。80 列以下改回逐行，避免折行把对齐打乱。
+    if [ "$(term_cols)" -ge 80 ]; then
+        print_node_board
+    else
+        echo -e "  ${YELLOW}${BOLD}协议状态${PLAIN}"
+        echo -e "  VLESS         $(echo -e "$VLESS_STATUS")"
+        echo -e "  AnyTLS        $(echo -e "$ANYTLS_STATUS")"
+        echo -e "  Hysteria2     $(echo -e "$HY2_STATUS")"
+        echo -e "  Shadowsocks   $(echo -e "$SS_STATUS")"
+        echo -e "  HTTP/SOCKS    $(echo -e "$PROXY_STATUS")"
+        echo -e "  家宽中转      $(echo -e "$LANDING_STATUS")"
+        echo -e "  Realm TCP     $(echo -e "$REALM_STATUS")"
+        echo -e "  EUserv HY2    $(echo -e "$EUSERV_STATUS")"
+    fi
     print_rule 1
 }
 
@@ -1028,22 +1092,116 @@ EOF
     pause_return
 }
 
+security_audit() {
+    show_header
+    echo -e "${WHITE}${BOLD}安全与滥用自查（Open Proxy / 高频回源排查）${PLAIN}"
+    print_rule 0
+
+    echo -e "\n${YELLOW}${BOLD}[1/3] 监听端口审计${PLAIN}"
+    if command -v ss >/dev/null 2>&1; then
+        ss -tulnp 2>/dev/null | head -30
+    elif command -v netstat >/dev/null 2>&1; then
+        netstat -tulnp 2>/dev/null | head -30
+    else
+        echo -e "  ${YELLOW}[WARN] 未找到 ss/netstat，跳过端口检查${PLAIN}"
+    fi
+
+    echo -e "\n${YELLOW}${BOLD}[2/3] 外部活跃连接 Top 10 远端 IP（ESTABLISHED）${PLAIN}"
+    if command -v ss >/dev/null 2>&1; then
+        local _top_ips
+        _top_ips=$(ss -antn state established 2>/dev/null | awk '
+            NR > 1 {
+                peer = $4
+                if (peer == "" || peer ~ /^127\./ || peer ~ /^\[::1\]:/ || peer ~ /^::1:/) next
+                sub(/:[0-9]+$/, "", peer)
+                gsub(/^\[|\]$/, "", peer)
+                if (peer != "") count[peer]++
+            }
+            END {
+                for (ip in count) printf "%6d  %s\n", count[ip], ip
+            }
+        ' | sort -rn | head -10)
+        if [ -n "$_top_ips" ]; then
+            printf '%s\n' "$_top_ips" | while IFS= read -r _line; do
+                local _cnt
+                _cnt=$(printf '%s' "$_line" | awk '{print $1}')
+                if [ "${_cnt:-0}" -ge 50 ]; then
+                    echo -e "  ${RED}${_line}  [高并发告警]${PLAIN}"
+                else
+                    echo -e "  ${WHITE}${_line}${PLAIN}"
+                fi
+            done
+        else
+            echo -e "  ${GREEN}[OK] 当前无外部活跃 TCP 连接${PLAIN}"
+        fi
+    else
+        echo -e "  ${YELLOW}[WARN] 未找到 ss，跳过活跃连接统计${PLAIN}"
+    fi
+
+    echo -e "\n${YELLOW}${BOLD}[3/3] 本机代理配置合规扫描${PLAIN}"
+    local _issues=0 _cfg _perm
+    for _cfg in /etc/sing-box/*.json; do
+        [ -f "$_cfg" ] || continue
+        if grep -qE '"type":[[:space:]]*"(mixed|socks|http)"' "$_cfg" && ! grep -q '"users"' "$_cfg"; then
+            echo -e "  ${RED}[高危] ${_cfg} 存在无认证 HTTP/SOCKS 入站（Open Proxy 风险）${PLAIN}"
+            _issues=$((_issues + 1))
+        fi
+        if grep -q '"reality"' "$_cfg"; then
+            if grep -qiE '"server":[[:space:]]*"([^"]*\.)?(cloudflare\.(com|net)|workers\.dev|pages\.dev)"' "$_cfg"; then
+                echo -e "  ${RED}[高危] ${_cfg} REALITY 回落目标指向 Cloudflare，易触发高频回源滥用告警${PLAIN}"
+                _issues=$((_issues + 1))
+            fi
+            if ! grep -q '"max_time_difference"' "$_cfg"; then
+                echo -e "  ${YELLOW}[建议] ${_cfg} REALITY 未配置 max_time_difference，建议补充 \"1m\"${PLAIN}"
+                _issues=$((_issues + 1))
+            fi
+        fi
+        _perm=$(stat -c '%a' "$_cfg" 2>/dev/null || true)
+        if [ -n "$_perm" ] && [ "$_perm" != "600" ]; then
+            echo -e "  ${YELLOW}[建议] ${_cfg} 权限为 ${_perm}，建议收紧为 600（chmod 600 ${_cfg}）${PLAIN}"
+            _issues=$((_issues + 1))
+        fi
+    done
+
+    for _cfg in /etc/hysteria/config.yaml /etc/hysteria2/config.yaml; do
+        [ -f "$_cfg" ] || continue
+        if grep -qE '^[[:space:]]*type:[[:space:]]*proxy([[:space:]]|$)' "$_cfg"; then
+            echo -e "  ${YELLOW}[警告] ${_cfg} 启用了 masquerade.type: proxy，被扫描时可能产生高频回源流量，建议改用 type: string${PLAIN}"
+            _issues=$((_issues + 1))
+        fi
+        _perm=$(stat -c '%a' "$_cfg" 2>/dev/null || true)
+        if [ -n "$_perm" ] && [ "$_perm" != "600" ]; then
+            echo -e "  ${YELLOW}[建议] ${_cfg} 权限为 ${_perm}，建议收紧为 600（chmod 600 ${_cfg}）${PLAIN}"
+            _issues=$((_issues + 1))
+        fi
+    done
+
+    if [ "$_issues" -eq 0 ]; then
+        echo -e "  ${GREEN}[OK] 未发现开放代理或高危回源配置隐患${PLAIN}"
+    else
+        echo -e "\n  ${YELLOW}共发现 ${_issues} 项待关注安全项，请按提示及时整改。${PLAIN}"
+    fi
+    pause_return
+}
+
 system_tools_menu() {
     while true; do
         show_header
         echo -e "${WHITE}${BOLD}系统检测 / BBR 优化${PLAIN}"
-        echo -e "${DIM}默认只展示状态；需要时手动开启标准 bbr + fq。${PLAIN}"
+        echo -e "${DIM}默认只展示状态；需要时手动开启标准 bbr + fq 或执行安全自查。${PLAIN}"
         echo ""
         menu_item 1 "系统检测"
         menu_item 2 "查看 BBR 状态"
         menu_item 3 "开启标准 BBR + fq"
+        menu_item 4 "安全与滥用自查"
         menu_item 0 "返回"
         echo ""
-        read -r -p "  请选择 [0-3]: " opt
+        read -r -p "  请选择 [0-4]: " opt
         case "$opt" in
             1) system_detect ;;
             2) show_header; echo -e "${WHITE}${BOLD}BBR 状态${PLAIN}"; show_bbr_detail; pause_return ;;
             3) enable_standard_bbr ;;
+            4) security_audit ;;
             0) return ;;
             *) echo -e "${RED}无效选项${PLAIN}"; sleep 1 ;;
         esac
@@ -1085,7 +1243,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.3.1" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.4.0" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 
@@ -1464,20 +1622,21 @@ main_menu() {
         echo -e "  ${DIM}快捷命令: ${GREEN}sb${PLAIN}${DIM} 可直接打开本菜单 ${GLYPH_MID} 输入 r 刷新 IP 与地区${PLAIN}"
         echo ""
         echo -e "  ${YELLOW}${BOLD}部署与分享${PLAIN}"
-        menu_item 1 "安装 / 重装协议"
-        menu_item 2 "查看节点信息"
-        menu_item 3 "导出客户端配置"
-        menu_item 4 "生成二维码"
+        menu_item 1 "安装 / 重装协议" "八个协议，含家宽与 Realm"
+        menu_item 2 "查看节点信息" "链接、证书与节点参数"
+        menu_item 3 "导出客户端配置" "URI、Mihomo 与各客户端"
+        menu_item 4 "生成二维码" "终端里直接扫码"
         echo ""
         echo -e "  ${YELLOW}${BOLD}运维与安全${PLAIN}"
-        menu_item 5 "服务管理"
-        menu_item 6 "系统检测 / BBR 优化"
-        menu_item 7 "备份 / 恢复"
-        menu_item 8 "更新 / 升级中心"
-        menu_item 9 "卸载 / 清理中心"
+        menu_item 5 "服务管理" "启停、日志、端口、改配置"
+        menu_item 6 "系统检测 / BBR 优化" "网络、内核与拥塞控制"
+        menu_item 7 "备份 / 恢复" "配置归档，失败可回滚"
+        menu_item 8 "更新 / 升级中心" "脚本缓存与协议核心"
+        menu_item 9 "卸载 / 清理中心" "按协议移除，或清空配置"
         menu_item 0 "退出"
         echo ""
-        read -r -p "  请输入选项 [0-9 / r]: " choice
+        printf '  %b请输入选项 [0-9 / r]: %b' "$YELLOW" "$PLAIN"
+        read -r choice
 
         case "$choice" in
             r|R) load_net_info 1 ;;

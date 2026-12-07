@@ -4,6 +4,27 @@
 
 ---
 
+## v2.4.0 (2026-12-07)
+
+- **反滥用安全加固（防 Open Proxy 与高频回源）**：
+  - `hy2.sh`、`euservhy2.sh` 默认伪装改为 `masquerade.type: string`（静态 404 响应，零出站回源）；保留 `proxy` 为高阶可选，并在目标命中 Cloudflare CDN 响应头时给出安全警告。
+  - `vless.sh`、`landing.sh` 自定义 REALITY SNI 校验新增 Cloudflare/CDN 域名与响应头拦截；REALITY 入站补充 `"max_time_difference": "1m"`。
+  - `proxy.sh` 新增可选防火墙来源 IP/CIDR 白名单配置（支持 firewalld / ufw / iptables），并强化明文代理公网暴露风险提醒。
+  - `install.sh` 系统检测中心新增「安全与滥用自查」，支持一键审计监听端口、统计外部 ESTABLISHED 活跃连接 Top 10 远端 IP、扫描无认证入站/Cloudflare 回落/HY2 proxy 回源与配置文件权限。
+- **架构图与静态官网**：新增多协议架构与家宽中转双模式出版级 SVG 架构图（嵌入 `README.md` 与 `docs/ARCHITECTURE.md`），新增克制专业的 GitHub Pages 静态项目官网与协议选型向导（`docs/index.html`）。
+- 统一版本号升级到 v2.4.0。
+
+## v2.3.3 (2026-11-26)
+
+- 首页改成仪表盘：OS / Kernel / BBR / IPv4 / IPv6 对齐成三行，八个协议收成两行状态徽标。未安装用暗色空心点，避免一片红色「未安装」把正在运行的协议淹没。窄屏仍逐行展开，版本号留在系统检测里。
+- 主菜单每一项在宽屏后附一行内说明，输入提示改为高亮。大字标题保持天蓝纯色。
+- 统一版本号升级到 v2.3.3。
+
+## v2.3.2 (2026-11-12)
+
+- 移除项目信息与脚本页眉/菜单中的个人标识：作者 everettlabs、博客与测评站点；保留 GitHub 仓库与推荐社区。
+- 统一版本号升级到 v2.3.2。
+
 ## v2.3.1 (2026-11-12)
 
 - 项目信息与脚本页眉标签统一为中文：作者 / GitHub / 博客 / 测评 / 推荐社区 / 许可证；其中 nodeloc.com 明确为推荐交流社区，并非作者自有站点。

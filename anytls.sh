@@ -1,13 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：AnyTLS Management Script
-# 作者：everettlabs
-# 版本：v2.3.1
+# 版本：v2.4.0
 # GitHub: https://github.com/everett7623/hy2
-# 博客    : https://seedloc.com
-# 测评    : https://vpsknow.com
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-11-12
+# 更新日期: 2026-12-07
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -2883,15 +2880,12 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.3.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.4.0${PLAIN}"
         echo -e "  ${DIM}sing-box native AnyTLS inbound${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
-        echo -e "  作者    : ${YELLOW}everettlabs${PLAIN}"
         echo -e "  实现    : ${YELLOW}sing-box 原生 AnyTLS 入站${PLAIN}"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
-        echo -e "  博客     : https://seedloc.com"
-        echo -e "  测评     : https://vpsknow.com"
         echo -e "  推荐社区 : https://nodeloc.com"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
         echo -e "  当前状态: $STATUS${_ver_line}"

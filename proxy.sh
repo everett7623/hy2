@@ -1,13 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：HTTP/SOCKS Proxy Management Script
-# 作者：everettlabs
-# 版本：v2.3.1
+# 版本：v2.4.0
 # GitHub: https://github.com/everett7623/hy2
-# 博客    : https://seedloc.com
-# 测评    : https://vpsknow.com
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-11-12
+# 更新日期: 2026-12-07
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -103,6 +100,7 @@ LISTEN_PORT=""
 EXT_PORT=""
 PROXY_USER=""
 PROXY_PASS=""
+PROXY_ALLOW_IPS=""
 NODE_NAME=""
 MANAGED_SING_BOX=0
 LAST_VERSION_TAG=""
@@ -745,6 +743,96 @@ detect_network() {
 }
 
 
+validate_allow_ips() {
+    local _raw="$1" _item _ip _prefix
+    [ -z "$_raw" ] && return 0
+    local _old_ifs="$IFS"
+    IFS=','
+    for _item in $_raw; do
+        IFS="$_old_ifs"
+        _item=$(printf '%s' "$_item" | tr -d '[:space:]')
+        [ -z "$_item" ] && { IFS="$_old_ifs"; return 1; }
+        case "$_item" in
+            */*)
+                _ip="${_item%/*}"
+                _prefix="${_item#*/}"
+                printf '%s' "$_prefix" | grep -qE '^[0-9]+$' || return 1
+                ;;
+            *)
+                _ip="$_item"
+                _prefix=""
+                ;;
+        esac
+        if printf '%s' "$_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+            [ -n "$_prefix" ] && [ "$_prefix" -gt 32 ] && return 1
+        elif printf '%s' "$_ip" | grep -qE '^[0-9A-Fa-f:]+$' && printf '%s' "$_ip" | grep -q ':'; then
+            [ -n "$_prefix" ] && [ "$_prefix" -gt 128 ] && return 1
+        else
+            return 1
+        fi
+        IFS=','
+    done
+    IFS="$_old_ifs"
+    return 0
+}
+
+apply_allow_ips_firewall() {
+    local _port="$1" _raw="$2" _item _old_ifs="$IFS"
+    [ -z "$_raw" ] && return 1
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        IFS=','
+        for _item in $_raw; do
+            IFS="$_old_ifs"
+            _item=$(printf '%s' "$_item" | tr -d '[:space:]')
+            [ -z "$_item" ] && continue
+            local _fam="ipv4"
+            printf '%s' "$_item" | grep -q ':' && _fam="ipv6"
+            firewall-cmd --permanent --add-rich-rule="rule family=\"${_fam}\" source address=\"${_item}\" port protocol=\"tcp\" port=\"${_port}\" accept" >/dev/null 2>&1 || return 1
+            IFS=','
+        done
+        IFS="$_old_ifs"
+        firewall-cmd --reload >/dev/null 2>&1 || return 1
+        echo -e "  ${GREEN}[OK] firewalld 已按白名单放行 tcp/${_port} (${_raw})${PLAIN}"
+        return 0
+    fi
+    if command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -qE '^Status:[[:space:]]+active[[:space:]]*$'; then
+        IFS=','
+        for _item in $_raw; do
+            IFS="$_old_ifs"
+            _item=$(printf '%s' "$_item" | tr -d '[:space:]')
+            [ -z "$_item" ] && continue
+            LC_ALL=C ufw allow from "$_item" to any port "$_port" proto tcp >/dev/null 2>&1 || return 1
+            IFS=','
+        done
+        IFS="$_old_ifs"
+        echo -e "  ${GREEN}[OK] ufw 已按白名单放行 tcp/${_port} (${_raw})${PLAIN}"
+        return 0
+    fi
+    if command -v iptables >/dev/null 2>&1; then
+        IFS=','
+        for _item in $_raw; do
+            IFS="$_old_ifs"
+            _item=$(printf '%s' "$_item" | tr -d '[:space:]')
+            [ -z "$_item" ] && continue
+            if printf '%s' "$_item" | grep -q ':'; then
+                if command -v ip6tables >/dev/null 2>&1; then
+                    ip6tables -C INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || \
+                        ip6tables -I INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || return 1
+                fi
+            else
+                iptables -C INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || \
+                    iptables -I INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || return 1
+            fi
+            IFS=','
+        done
+        IFS="$_old_ifs"
+        echo -e "  ${GREEN}[OK] iptables 已按白名单放行 tcp/${_port} (${_raw})${PLAIN}"
+        return 0
+    fi
+    echo -e "  ${YELLOW}! 未检测到启用的本机防火墙；请在云安全组手工配置来源白名单 (${_raw}) -> tcp/${_port}${PLAIN}"
+    return 0
+}
+
 open_ports() {
     local _port="$1" _fw_meta="$PROXY_META/firewall" _added4=0
     validate_port "$_port" || { echo -e "${RED}无效的防火墙端口: ${_port}${PLAIN}"; return 1; }
@@ -753,6 +841,11 @@ open_ports() {
         return 1
     }
     echo -e "${YELLOW}正在自动放行 TCP 端口 ${_port}...${PLAIN}"
+
+    if [ -n "${PROXY_ALLOW_IPS:-}" ]; then
+        apply_allow_ips_firewall "$_port" "$PROXY_ALLOW_IPS"
+        return $?
+    fi
 
     if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
         if ! firewall-cmd --permanent --query-port="${_port}/tcp" >/dev/null 2>&1; then
@@ -1275,6 +1368,7 @@ NAT_MODE=${NAT_MODE}
 BIND_FAMILY=${BIND_FAMILY}
 BIND_INTERFACE=${BIND_INTERFACE}
 LISTEN_HOST=${LISTEN_HOST}
+PROXY_ALLOW_IPS=${PROXY_ALLOW_IPS}
 MANAGED_SING_BOX=${MANAGED_SING_BOX}
 CFG
     then
@@ -1318,6 +1412,7 @@ read_config() {
             BIND_FAMILY) BIND_FAMILY="$_value" ;;
             BIND_INTERFACE) BIND_INTERFACE="$_value" ;;
             LISTEN_HOST) LISTEN_HOST="$_value" ;;
+            PROXY_ALLOW_IPS) PROXY_ALLOW_IPS="$_value" ;;
             MANAGED_SING_BOX) MANAGED_SING_BOX="$_value" ;;
         esac
     done < "$PROXY_META/config.env"
@@ -1774,6 +1869,14 @@ configure_proxy() {
         echo -e "${GREEN}自动生成密码: ${YELLOW}${PROXY_PASS}${PLAIN}"
     fi
     validate_password "$PROXY_PASS" || { echo -e "${RED}密码无效（至少 8 位，且不能含空格/@:#/? 等）${PLAIN}"; return 1; }
+
+    echo -e "${YELLOW}[安全提示] HTTP/SOCKS5 为明文代理协议，请务必妥善保管账号密码，建议配置来源 IP 白名单以防公网扫描滥用。${PLAIN}"
+    read -r -p "可选：防火墙来源 IP/CIDR 白名单（逗号分隔，如 1.2.3.4,10.0.0.0/24；留空允许所有 IP）: " PROXY_ALLOW_IPS || PROXY_ALLOW_IPS=""
+    PROXY_ALLOW_IPS=$(printf '%s' "$PROXY_ALLOW_IPS" | tr -d '[:space:]')
+    if [ -n "$PROXY_ALLOW_IPS" ] && ! validate_allow_ips "$PROXY_ALLOW_IPS"; then
+        echo -e "${RED}白名单格式无效，请输入合法 IPv4/IPv6 或 CIDR（逗号分隔）${PLAIN}"
+        return 1
+    fi
 
     NODE_NAME="Proxy-$(hostname 2>/dev/null | tr -d '\n\r')"
     [ "$NODE_NAME" = "Proxy-" ] && NODE_NAME="Proxy-Node"
@@ -2520,15 +2623,12 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.3.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.4.0${PLAIN}"
         echo -e "  ${DIM}适合住宅 IP VPS 解锁场景${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
-        echo -e "  作者    : ${YELLOW}everettlabs${PLAIN}"
         echo -e "  实现    : ${YELLOW}sing-box 原生 mixed 入站 (HTTP+SOCKS5)${PLAIN}"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
-        echo -e "  博客     : https://seedloc.com"
-        echo -e "  测评     : https://vpsknow.com"
         echo -e "  推荐社区 : https://nodeloc.com"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
         echo -e "  当前状态: $STATUS${_ver_line}"

@@ -8,7 +8,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/everett7623/hy2?style=flat&color=yellow)](https://github.com/everett7623/hy2/stargazers)
 [![Last commit](https://img.shields.io/github/last-commit/everett7623/hy2?color=purple)](https://github.com/everett7623/hy2/commits/main)
 
-> 当前版本：v2.3.1（2026-11-12） · 本次更新：项目信息标签统一为中文；nodeloc.com 改为「推荐社区」，避免被误解为作者自有论坛。
+> 当前版本：v2.4.0（2026-12-07） · 本次更新：专项反滥用安全加固（HY2 默认零回源伪装、REALITY 拦截 Cloudflare 回落与防重放、HTTP/SOCKS 源 IP 白名单、内置一键安全自查），并新增架构图与静态选型官网。
 
 ## 目录
 
@@ -24,6 +24,8 @@
 
 ## 核心能力
 
+![Sing-box Multi-Protocol Tools 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
+
 | 能力 | 说明 |
 | --- | --- |
 | 统一入口 | 一个 `install.sh` 管理多种协议方案，首次运行后可使用 `sb` 快捷命令 |
@@ -35,7 +37,8 @@
 | 共享核心 | AnyTLS、VLESS、HTTP/SOCKS 与家宽中转安全共用 sing-box，升级前检查全部现存配置 |
 | 家宽中转 | 节点协议可选 AnyTLS（默认）或 VLESS REALITY；隧道可选 WireGuard（UDP）或 AnyTLS TCP（禁 UDP）；线路机一键 SSH 部署落地机，自动验证出口 IP，失败两端回滚 |
 | Realm TCP 中转 | 落地机跑节点、线路机 realm 纯 TCP 转发；适合禁 UDP 且习惯传统中转的场景，一键 SSH 部署 |
-| 系统工具 | 网络诊断、手动备份/恢复（恢复前校验归档、失败自动回滚），以及按需启用标准 `bbr + fq` |
+| 安全防护 | Hysteria 2 默认静态零回源伪装（`type: string`）；VLESS REALITY 拦截 Cloudflare/CDN 回落并启用 `max_time_difference`；HTTP/SOCKS 支持源 IP 白名单；内置一键安全与滥用自查 |
+| 系统工具 | 网络诊断、安全与滥用自查（端口/活跃连接 Top 10/配置合规扫描）、手动备份/恢复（恢复前校验归档、失败自动回滚），以及按需启用标准 `bbr + fq` |
 
 ## 快速开始
 
@@ -129,9 +132,7 @@ REALITY 目标只参与握手伪装，不承载客户端后续下载流量。用
 
 适合「线路好的 VPS 做入口，家宽 / 住宅 IP 机器做出口」的场景，例如流媒体解锁或需要住宅 IP 的网站。
 
-```text
-客户端 ──AnyTLS / VLESS REALITY──▶ 线路机 ══WireGuard（UDP）或 TCP 隧道══▶ 落地机 / 家宽机 ──▶ 互联网
-```
+![家宽与落地中转双模式拓扑](docs/assets/diagrams/relay-landing-topology.svg)
 
 禁 UDP 时：部署菜单选「TCP 隧道」，落地机放行一个 TCP 端口即可（本期 TCP 仅支持本机连接落地机）。若只要传统「线路机端口转发、节点在落地机」，用菜单里的「Realm TCP 中转」。
 
@@ -402,10 +403,7 @@ git diff --check
 
 | 项目 | 地址 |
 | --- | --- |
-| 作者 | everettlabs |
 | GitHub | [everett7623/hy2](https://github.com/everett7623/hy2) |
-| 博客 | [seedloc.com](https://seedloc.com) |
-| 测评 | [vpsknow.com](https://vpsknow.com) |
 | 推荐社区 | [nodeloc.com](https://nodeloc.com) |
 | 许可证 | [MIT](LICENSE) |
 

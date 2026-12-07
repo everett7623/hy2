@@ -1,13 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Hysteria2 Management Script
-# 作者：everettlabs
-# 版本：v2.3.1
+# 版本：v2.4.0
 # GitHub: https://github.com/everett7623/hy2
-# 博客    : https://seedloc.com
-# 测评    : https://vpsknow.com
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-11-12
+# 更新日期: 2026-12-07
 #
 # 支持系统:
 #   Debian 10/11/12+
@@ -117,6 +114,7 @@ LISTEN_PORT=""
 EXT_PORT=""
 PORT_HOP=""  # 端口跳跃，如 "20000:50000"
 SNI="amd.com"
+MASQUERADE_MODE="string"
 BW_UP="50"
 BW_DOWN="100"
 
@@ -1106,10 +1104,33 @@ gen_password() {
     printf '%s' "${_pass:0:20}"
 }
 
+is_cloudflare_domain() {
+    local _host="$1" _headers
+    command -v curl >/dev/null 2>&1 || return 1
+    _headers=$(curl --noproxy '*' -sSI --connect-timeout 4 --max-time 6 "https://${_host}/" 2>/dev/null || true)
+    [ -z "$_headers" ] && return 1
+    printf '%s\n' "$_headers" | grep -qiE '^(cf-ray|cf-cache-status|cf-mitigated):|^server:[[:space:]]*cloudflare'
+}
+
 write_hy2_config() {
-    local _listen_addr="$1" _config_dir _tmp_config
+    local _listen_addr="$1" _config_dir _tmp_config _masq_block
     _config_dir=$(dirname "$HY_CONFIG")
     _tmp_config=$(mktemp "${_config_dir}/config.yaml.XXXXXX" 2>/dev/null) || return 1
+    if [ "${MASQUERADE_MODE:-string}" = "proxy" ]; then
+        _masq_block="masquerade:
+  type: proxy
+  proxy:
+    url: https://${SNI}/
+    rewriteHost: true"
+    else
+        _masq_block="masquerade:
+  type: string
+  string:
+    content: \"<!DOCTYPE html><html><head><title>404 Not Found</title></head><body><h1>404 Not Found</h1></body></html>\"
+    headers:
+      content-type: text/html; charset=utf-8
+    statusCode: 404"
+    fi
     if ! cat > "$_tmp_config" <<EOF
 listen: $_listen_addr
 
@@ -1125,11 +1146,7 @@ bandwidth:
   up: ${BW_UP} mbps
   down: ${BW_DOWN} mbps
 
-masquerade:
-  type: proxy
-  proxy:
-    url: https://$SNI/
-    rewriteHost: true
+${_masq_block}
 EOF
     then
         rm -f "$_tmp_config"
@@ -1238,6 +1255,25 @@ install_hy2() {
             restore_current_install
             return
         }
+    fi
+
+    MASQUERADE_MODE="string"
+    echo ""
+    echo -e "${YELLOW}请选择伪装模式（默认静态 404，零出站回源，可避免高频回源滥用告警）：${PLAIN}"
+    echo "  1. 静态伪装响应 (type: string，推荐，零回源)"
+    echo "  2. 反向代理伪装 (type: proxy，指向 https://${SNI}/)"
+    read -r -p "请选择 [1-2，默认 1]: " _masq_choice || _masq_choice="1"
+    if [ "$_masq_choice" = "2" ]; then
+        if is_cloudflare_domain "$SNI"; then
+            echo -e "${RED}[安全警告] 检测到 ${SNI} 位于 Cloudflare CDN 之后，反向代理回落易触发高频回源告警！${PLAIN}"
+            read -r -p "仍强制使用反向代理模式？[y/N]: " _force_proxy
+            case "$_force_proxy" in
+                [yY]) MASQUERADE_MODE="proxy" ;;
+                *)    MASQUERADE_MODE="string"; echo -e "${GREEN}已自动回退为安全静态伪装模式 (string)${PLAIN}" ;;
+            esac
+        else
+            MASQUERADE_MODE="proxy"
+        fi
     fi
 
     write_hy2_config "$LISTEN_ADDR" || {
@@ -2363,13 +2399,10 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}    Hysteria2 Management Script v2.3.1${PLAIN}"
+        echo -e "${GREEN}    Hysteria2 Management Script v2.4.0${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
-        echo -e " 作者    : ${YELLOW}everettlabs${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"
-        echo -e " 博客     : https://seedloc.com"
-        echo -e " 测评     : https://vpsknow.com"
         echo -e " 推荐社区 : https://nodeloc.com"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 当前状态: $STATUS${_ver_line}"

@@ -3,8 +3,8 @@
 #  EUserv IPv6-only Hysteria2 一键安装脚本
 #  项目地址: https://github.com/everett7623/hy2
 #  适用环境: EUserv 免费 IPv6-only VPS
-#  版本: v2.3.1
-#  更新时间: 2026-11-12
+#  版本: v2.4.0
+#  更新时间: 2026-11-26
 # ============================================================
 
 # ============================================================
@@ -67,7 +67,7 @@ HY2_BIN="/usr/local/bin/hysteria"
 HY2_SERVICE="/etc/systemd/system/hysteria-server.service"
 CERT_DIR="/etc/hysteria/certs"
 LOG_FILE="/var/log/euserv_hy2_install.log"
-SCRIPT_VERSION="2.3.1"
+SCRIPT_VERSION="2.4.0"
 
 # NAT64 公共 DNS（纯IPv6机器临时访问IPv4资源）
 NAT64_DNS1="2001:67c:2b0::4"
@@ -635,8 +635,32 @@ generate_self_signed_cert() {
 # ============================================================
 #  生成配置文件
 # ============================================================
+is_cloudflare_domain() {
+    local host="$1" headers
+    command -v curl >/dev/null 2>&1 || return 1
+    headers=$(curl --noproxy '*' -sSI --connect-timeout 4 --max-time 6 "https://${host}/" 2>/dev/null || true)
+    [ -z "$headers" ] && return 1
+    printf '%s\n' "$headers" | grep -qiE '^(cf-ray|cf-cache-status|cf-mitigated):|^server:[[:space:]]*cloudflare'
+}
+
 generate_config() {
     local port="$1" password="$2" masquerade_domain="$3" domain="$4"
+    local masq_block
+    if [ -z "$masquerade_domain" ] || [ "$masquerade_domain" = "string" ]; then
+        masq_block="masquerade:
+  type: string
+  string:
+    content: \"<!DOCTYPE html><html><head><title>404 Not Found</title></head><body><h1>404 Not Found</h1></body></html>\"
+    headers:
+      content-type: text/html; charset=utf-8
+    statusCode: 404"
+    else
+        masq_block="masquerade:
+  type: proxy
+  proxy:
+    url: https://${masquerade_domain}
+    rewriteHost: true"
+    fi
     step "生成 Hysteria2 配置文件..."
     mkdir -p "$HY2_CONFIG_DIR"
 
@@ -654,11 +678,7 @@ auth:
   type: password
   password: "${password}"
 
-masquerade:
-  type: proxy
-  proxy:
-    url: https://${masquerade_domain}
-    rewriteHost: true
+${masq_block}
 
 bandwidth:
   up: 100 mbps
@@ -961,14 +981,25 @@ do_install() {
         return
     fi
 
-    # 伪装域名
-    echo -ne "  ${CYAN}伪装域名${NC} ${DIM}[默认: bing.com]${NC}: "
+    # 伪装模式 / 域名（默认 string 静态响应，零回源避免滥用告警）
+    echo -ne "  ${CYAN}伪装模式/域名${NC} ${DIM}[默认: string 零回源；也可填域名启用反代]${NC}: "
     read -r input_domain
-    MASQUERADE_DOMAIN="${input_domain:-bing.com}"
-    if ! valid_domain "$MASQUERADE_DOMAIN"; then
-        error "伪装域名格式无效，请输入域名或域名:端口，不要包含协议和路径"
-        read -rp "  按 Enter 返回..." _
-        return
+    MASQUERADE_DOMAIN="${input_domain:-string}"
+    if [ "$MASQUERADE_DOMAIN" != "string" ]; then
+        if ! valid_domain "$MASQUERADE_DOMAIN"; then
+            error "伪装域名格式无效，请输入 string，或域名/域名:端口（不含协议和路径）"
+            read -rp "  按 Enter 返回..." _
+            return
+        fi
+        if is_cloudflare_domain "$MASQUERADE_DOMAIN"; then
+            warn "检测到 ${MASQUERADE_DOMAIN} 位于 Cloudflare CDN 之后，反向代理回落易触发机房高频回源告警！"
+            echo -ne "  ${YELLOW}是否自动改为安全的 string 零回源模式？[Y/n]${NC}: "
+            read -r use_safe_masq
+            case "$use_safe_masq" in
+                [nN]) ;;
+                *) MASQUERADE_DOMAIN="string"; info "已切换为安全零回源伪装 (string)" ;;
+            esac
+        fi
     fi
 
     # SNI
@@ -1106,15 +1137,20 @@ modify_config() {
         NODE_PASSWORD="$new_pass"
     fi
 
-    echo -e "  当前伪装域名: ${CYAN}${NODE_MASQUERADE}${NC}"
-    echo -ne "  新伪装域名 ${DIM}[留空保持]${NC}: "
+    echo -e "  当前伪装模式/域名: ${CYAN}${NODE_MASQUERADE}${NC}"
+    echo -ne "  新伪装模式/域名 ${DIM}[留空保持，输入 string 启用零回源静态伪装]${NC}: "
     read -r new_masq
     if [ -n "$new_masq" ]; then
-        if ! valid_domain "$new_masq"; then
-            error "伪装域名格式无效"
-            rm -f "$config_backup" "$node_backup"
-            read -rp "  按 Enter 返回..." _
-            return
+        if [ "$new_masq" != "string" ]; then
+            if ! valid_domain "$new_masq"; then
+                error "伪装域名格式无效"
+                rm -f "$config_backup" "$node_backup"
+                read -rp "  按 Enter 返回..." _
+                return
+            fi
+            if is_cloudflare_domain "$new_masq"; then
+                warn "检测到 ${new_masq} 位于 Cloudflare CDN 之后，易触发高频回源告警，建议改用 string。"
+            fi
         fi
         NODE_MASQUERADE="$new_masq"
     fi

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Sing-box Multi-Protocol Tools 架构与安全边界</title>
+  <desc id="arch-desc">展示统一入口 install.sh、共享 sing-box 核心、独立协议节点、以及防滥用安全护栏的整体架构。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4b5563"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#c2410c"/>
+    </marker>
+    <style>
+      .bg { fill: #f8f8f6; }
+      .frame { fill: #ffffff; stroke: #d6d9e0; stroke-width: 1.2; rx: 10; }
+      .frame-soft { fill: #f1f3f6; stroke: #d6d9e0; stroke-width: 1; rx: 8; }
+      .frame-focal { fill: #fff7ed; stroke: #c2410c; stroke-width: 1.5; rx: 10; }
+      .frame-guard { fill: #ecfdf5; stroke: #0f766e; stroke-width: 1.4; rx: 10; }
+      .h1 { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 18px; font-weight: 700; fill: #181c24; }
+      .sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; fill: #5b6472; }
+      .sec { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11px; font-weight: 600; fill: #6b7280; }
+      .node-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13.5px; font-weight: 600; fill: #181c24; }
+      .node-meta { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; fill: #4b5563; }
+      .accent-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #c2410c; }
+      .guard-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 600; fill: #0f766e; }
+      .edge { fill: none; stroke: #4b5563; stroke-width: 1.4; }
+      .edge-dash { fill: none; stroke: #94a3b8; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .edge-accent { fill: none; stroke: #c2410c; stroke-width: 1.5; }
+    </style>
+  </defs>
+
+  <rect class="bg" width="960" height="520" rx="12"/>
+
+  <!-- Header -->
+  <text x="36" y="42" class="h1">Sing-box Multi-Protocol Tools · 架构与安全边界</text>
+  <text x="36" y="64" class="sub">零共享库独立脚本设计 · 统一入口调度 · 共享核心升级锁 · 反滥用零回源护栏 (v2.4.0)</text>
+
+  <!-- Zone 1: Operator / Entry -->
+  <rect x="36" y="92" width="210" height="312" class="frame-soft"/>
+  <text x="52" y="114" class="sec">统一入口与运维平面</text>
+
+  <rect x="52" y="130" width="178" height="74" class="frame-focal"/>
+  <text x="68" y="154" class="node-title">install.sh (sb)</text>
+  <text x="68" y="173" class="node-meta">主菜单 / 仪表盘</text>
+  <text x="68" y="190" class="accent-text">按需拉取独立子脚本</text>
+
+  <rect x="52" y="222" width="178" height="72" class="frame"/>
+  <text x="68" y="246" class="node-title">备份 / 恢复 / 升级中心</text>
+  <text x="68" y="265" class="node-meta">原子替换 · 失败回滚</text>
+  <text x="68" y="281" class="node-meta">共享核心互斥锁</text>
+
+  <rect x="52" y="312" width="178" height="76" class="frame-guard"/>
+  <text x="68" y="336" class="node-title">一键安全与滥用自查</text>
+  <text x="68" y="355" class="guard-text">端口 / Top10 连接审计</text>
+  <text x="68" y="372" class="node-meta">无认证 / CDN 回落扫描</text>
+
+  <!-- Zone 2: Shared Sing-box Core -->
+  <rect x="284" y="92" width="388" height="312" class="frame-soft"/>
+  <text x="300" y="114" class="sec">共享 sing-box 核心平面（升级前全量校验）</text>
+
+  <rect x="300" y="130" width="172" height="114" class="frame"/>
+  <text x="316" y="154" class="node-title">VLESS REALITY</text>
+  <text x="316" y="173" class="node-meta">vless.sh · TCP Vision</text>
+  <text x="316" y="193" class="guard-text">禁用 Cloudflare 回落</text>
+  <text x="316" y="211" class="node-meta">max_time_difference 1m</text>
+  <text x="316" y="229" class="node-meta">独立私钥 / ShortID</text>
+
+  <rect x="484" y="130" width="172" height="114" class="frame"/>
+  <text x="500" y="154" class="node-title">AnyTLS</text>
+  <text x="500" y="173" class="node-meta">anytls.sh · TCP/TLS</text>
+  <text x="500" y="193" class="node-meta">核心 &gt;= 1.12.10</text>
+  <text x="500" y="211" class="node-meta">自签证书指纹核对</text>
+  <text x="500" y="229" class="node-meta">支持 ACME 域名证书</text>
+
+  <rect x="300" y="264" width="172" height="124" class="frame"/>
+  <text x="316" y="288" class="node-title">HTTP / SOCKS5</text>
+  <text x="316" y="307" class="node-meta">proxy.sh · mixed 入站</text>
+  <text x="316" y="327" class="guard-text">强制账密认证</text>
+  <text x="316" y="345" class="guard-text">可选源 IP/CIDR 白名单</text>
+  <text x="316" y="363" class="node-meta">可绑定原生住宅网卡</text>
+
+  <rect x="484" y="264" width="172" height="124" class="frame"/>
+  <text x="500" y="288" class="node-title">家宽 / 落地中转</text>
+  <text x="500" y="307" class="node-meta">landing.sh · 双机协同</text>
+  <text x="500" y="327" class="node-meta">WG(UDP) / AnyTLS(TCP)</text>
+  <text x="500" y="345" class="node-meta">零内核改动的纯用户态</text>
+  <text x="500" y="363" class="node-meta">SSH 主机密钥核验</text>
+
+  <!-- Zone 3: Standalone Cores -->
+  <rect x="708" y="92" width="216" height="312" class="frame-soft"/>
+  <text x="724" y="114" class="sec">独立核心协议平面</text>
+
+  <rect x="724" y="130" width="184" height="82" class="frame"/>
+  <text x="740" y="153" class="node-title">Hysteria 2 / EUserv</text>
+  <text x="740" y="171" class="node-meta">hy2.sh · euservhy2.sh</text>
+  <text x="740" y="191" class="guard-text">默认 string 零回源伪装</text>
+
+  <rect x="724" y="226" width="184" height="72" class="frame"/>
+  <text x="740" y="249" class="node-title">Shadowsocks-Rust</text>
+  <text x="740" y="267" class="node-meta">ss.sh · AEAD / SS-2022</text>
+  <text x="740" y="284" class="node-meta">IPv6 优先 · WARP 过滤</text>
+
+  <rect x="724" y="312" width="184" height="76" class="frame"/>
+  <text x="740" y="335" class="node-title">Realm TCP 中转</text>
+  <text x="740" y="353" class="node-meta">realm.sh · 纯 TCP 转发</text>
+  <text x="740" y="370" class="node-meta">路径隔离 · 一键 SSH 部署</text>
+
+  <!-- Connections -->
+  <path d="M 230 167 L 280 167" class="edge-accent" marker-end="url(#arrow-accent)"/>
+  <path d="M 672 248 L 704 248" class="edge-dash" marker-end="url(#arrow)"/>
+
+  <!-- Bottom Guardrail Strip -->
+  <rect x="36" y="424" width="888" height="64" class="frame"/>
+  <text x="56" y="448" class="guard-text">全链路安全与兼容性基线</text>
+  <text x="56" y="470" class="node-meta">配置文件 600 权限  ·  强随机凭据  ·  禁用 Open Proxy  ·  拦截 Cloudflare 回落  ·  systemd / OpenRC 全兼容  ·  离线单测覆盖</text>
+</svg>

@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.3.1"
+EXPECTED_VERSION="v2.4.0"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -183,9 +183,22 @@ grep -q '卸载 / 清理中心' install.sh
 grep -q '系统检测 / BBR 优化' install.sh
 grep -q '^show_bbr_detail()' install.sh
 grep -q '^enable_standard_bbr()' install.sh
+grep -q '^security_audit()' install.sh
+grep -q 'menu_item 4 "安全与滥用自查"' install.sh
+grep -q 'is_cloudflare_sni()' vless.sh
+grep -q 'is_cloudflare_sni()' landing.sh
+grep -q '"max_time_difference": "1m"' vless.sh
+grep -q '"max_time_difference": "1m"' landing.sh
+grep -q 'is_cloudflare_domain()' hy2.sh
+grep -q 'is_cloudflare_domain()' euservhy2.sh
+grep -q 'MASQUERADE_MODE="string"' hy2.sh
+grep -q 'validate_allow_ips()' proxy.sh
 grep -q '^system_tools_menu()' install.sh
 grep -q '开启标准 BBR + fq' install.sh
-grep -q 'seedloc.com.*vpsknow.com.*nodeloc.com' install.sh
+grep -q 'nodeloc.com' install.sh
+! grep -q 'seedloc.com' install.sh
+! grep -q 'vpsknow.com' install.sh
+! grep -q 'everettlabs' install.sh
 grep -q '^confirm_action()' install.sh
 grep -q '^list_backup_archives()' install.sh
 grep -q '^run_upgrade_action()' install.sh
@@ -651,7 +664,7 @@ grep -q 'r|R) load_net_info 1 ;;' install.sh
 # 大字标题只用 █：带阴影线的字体（╗ ═ ║ ╚）在不少终端字体里画成断续细线，字母显得碎。
 ! sed -n '/^print_big_title() {/,/^}$/p' install.sh | grep -qF -e '╗' -e '═' -e '║' -e '╚' -e '╝' -e '╔'
 ui_tmp=$(mktemp -d)
-for _fn in menu_item load_net_info save_net_cache get_country_name init_ui terminal_ambiguous_wide term_cols print_rule print_big_title; do
+for _fn in menu_item status_chip load_net_info save_net_cache get_country_name init_ui terminal_ambiguous_wide term_cols print_rule print_big_title; do
     awk -v name="$_fn" '
         index($0, name "() {") == 1 { capture = 1 }
         capture { print }
@@ -685,6 +698,21 @@ bash -n "$ui_tmp/ui.sh"
     [ "$(menu_item 1 '服务管理')" = "  <K> 1 </> <B>服务管理</>" ]
     [ "$(menu_item 0 '退出')" = "  <X> 0 </> <B>退出</>" ]
     [ "$(MENU_KEY_WIDTH=2 menu_item 1 'VLESS')" = "  <K>  1 </> <B>VLESS</>" ]
+    # 行内说明只在宽屏出现；窄屏（手机 SSH）省略，避免一项折成两行
+    DIM='<D>'
+    term_cols() { printf 80; }
+    [ "$(menu_item 1 '安装 / 重装协议' '八个协议')" = "  <K> 1 </> <B>安装 / 重装协议</>  <D>八个协议</>" ]
+    term_cols() { printf 40; }
+    [ "$(menu_item 1 '安装 / 重装协议' '八个协议')" = "  <K> 1 </> <B>安装 / 重装协议</>" ]
+    # 首页徽标：未安装是暗色空心点，不是红色警告
+    GREEN='<G>'; YELLOW='<Y>'; CYAN='<C>'; SKYBLUE='<S>'; DIM='<D>'; PLAIN='</>'
+    GLYPH_DOT='*'; GLYPH_HOLLOW='o'
+    [ "$(status_chip '* 运行中 extra')" = "<G>* 运行</>" ]
+    [ "$(status_chip '* 已停止')" = "<Y>* 停止</>" ]
+    [ "$(status_chip '* 未安装')" = "<D>o 未装</>" ]
+    [ "$(status_chip 'IPv6 双栈可用')" = "<S>* 双栈</>" ]
+    [ "$(status_chip '纯 IPv6 可用')" = "<C>* 纯v6</>" ]
+    [ "$(status_chip '不适用')" = "<D>o 不适用</>" ]
     # 分隔线最长 60 列（与大字标题同宽），窄屏按终端宽度收短
     SKYBLUE=''; PLAIN=''
     term_cols() { printf 120; }
