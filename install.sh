@@ -2,7 +2,7 @@
 #====================================================================================
 # 项目：Sing-box Multi-Protocol Tools — 一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.4.0
+# 版本：v2.4.1
 # GitHub  : https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-07
@@ -660,7 +660,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.4.0${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.4.1${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -687,15 +687,14 @@ show_header() {
 }
 
 # 首页协议徽标。长状态里的版本号留给系统检测和服务管理，这里只留运行 / 停止 / 未装。
-# 未安装用暗色空心点：八行红色「未安装」会把真正在运行的绿色淹没。
+# 未安装/仅可用用暗色空心点：避免非运行态把真正在运行的绿色淹没。
 status_chip() {
     local _s="$1"
     case "$_s" in
         *运行中*) printf '%b%s 运行%b' "$GREEN" "$GLYPH_DOT" "$PLAIN" ;;
         *已停止*) printf '%b%s 停止%b' "$YELLOW" "$GLYPH_DOT" "$PLAIN" ;;
-        *纯\ IPv6*) printf '%b%s 纯v6%b' "$CYAN" "$GLYPH_DOT" "$PLAIN" ;;
-        *双栈*) printf '%b%s 双栈%b' "$SKYBLUE" "$GLYPH_DOT" "$PLAIN" ;;
         *不适用*) printf '%b%s 不适用%b' "$DIM" "$GLYPH_HOLLOW" "$PLAIN" ;;
+        *可用*)   printf '%b%s 可用%b' "$DIM" "$GLYPH_HOLLOW" "$PLAIN" ;;
         *) printf '%b%s 未装%b' "$DIM" "$GLYPH_HOLLOW" "$PLAIN" ;;
     esac
 }
@@ -723,21 +722,38 @@ print_node_board() {
 # 调用前需先 get_status（main_menu 每轮刷新都会调用）。
 # 宽屏收成三行机器信息加两行协议徽标；窄屏仍逐行展开，版本号不会被挤掉。
 show_status_summary() {
-    local _bbr_color="$GREEN" _v4_color="$WHITE" _v6_color="$WHITE"
+    local _bbr_color="$GREEN" _v4_color="$WHITE" _v6_color="$WHITE" _stack_label="" _stack_color="$CYAN"
     case "${BBR_STATUS:-}" in
         disabled*) _bbr_color="$YELLOW" ;;
     esac
     [ "${NET_IPV4:-无}" = "无" ] && _v4_color="$DIM"
     [ "${NET_IPV6:-无}" = "无" ] && _v6_color="$DIM"
+    if [ "${NET_IPV4:-无}" != "无" ] && [ "${NET_IPV6:-无}" != "无" ]; then
+        _stack_label="双栈"
+    elif [ "${NET_IPV6:-无}" != "无" ]; then
+        _stack_label="纯 IPv6"
+    elif [ "${NET_IPV4:-无}" != "无" ]; then
+        _stack_label="纯 IPv4"
+        _stack_color="$DIM"
+    fi
     printf '  %b%-6s%b %b%s (%s)%b\n' "$SKYBLUE" "OS" "$PLAIN" "$WHITE" "${OS_INFO:-unknown}" "${ARCH_INFO:-}" "$PLAIN"
     printf '  %b%-6s%b %b%s%b  %b|%b  %b%s%b %b%s%b\n' \
         "$SKYBLUE" "Kernel" "$PLAIN" "$WHITE" "${KERNEL_INFO:-unknown}" "$PLAIN" \
         "$DIM" "$PLAIN" \
         "$SKYBLUE" "BBR" "$PLAIN" "$_bbr_color" "${BBR_STATUS:-unknown}" "$PLAIN"
-    printf '  %b%-6s%b %b%s%b  %b|%b  %b%s%b %b%s%b\n' \
-        "$SKYBLUE" "IPv4" "$PLAIN" "$_v4_color" "${NET_IPV4:-无}" "$PLAIN" \
-        "$DIM" "$PLAIN" \
-        "$SKYBLUE" "IPv6" "$PLAIN" "$_v6_color" "${NET_IPV6:-无}" "$PLAIN"
+    if [ -n "$_stack_label" ]; then
+        printf '  %b%-6s%b %b%s%b  %b|%b  %b%s%b %b%s%b  %b|%b  %b%s%b\n' \
+            "$SKYBLUE" "IPv4" "$PLAIN" "$_v4_color" "${NET_IPV4:-无}" "$PLAIN" \
+            "$DIM" "$PLAIN" \
+            "$SKYBLUE" "IPv6" "$PLAIN" "$_v6_color" "${NET_IPV6:-无}" "$PLAIN" \
+            "$DIM" "$PLAIN" \
+            "$_stack_color" "$_stack_label" "$PLAIN"
+    else
+        printf '  %b%-6s%b %b%s%b  %b|%b  %b%s%b %b%s%b\n' \
+            "$SKYBLUE" "IPv4" "$PLAIN" "$_v4_color" "${NET_IPV4:-无}" "$PLAIN" \
+            "$DIM" "$PLAIN" \
+            "$SKYBLUE" "IPv6" "$PLAIN" "$_v6_color" "${NET_IPV6:-无}" "$PLAIN"
+    fi
     print_rule 1
     # 两行徽标大约 73 列；● 被当成双宽时更长。80 列以下改回逐行，避免折行把对齐打乱。
     if [ "$(term_cols)" -ge 80 ]; then
@@ -1243,7 +1259,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.4.0" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.4.1" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 

@@ -8,7 +8,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/everett7623/hy2?style=flat&color=yellow)](https://github.com/everett7623/hy2/stargazers)
 [![Last commit](https://img.shields.io/github/last-commit/everett7623/hy2?color=purple)](https://github.com/everett7623/hy2/commits/main)
 
-> 当前版本：v2.4.0（2026-12-07） · 本次更新：专项反滥用安全加固（HY2 默认零回源伪装、REALITY 拦截 Cloudflare 回落与防重放、HTTP/SOCKS 源 IP 白名单、内置一键安全自查），并新增架构图与静态选型官网。
+> 当前版本：v2.4.1（2026-12-07） · 本次更新：修复首页仪表盘网络栈（双栈 / 纯 IPv6 / 纯 IPv4）显示位置，移至 IPv4/IPv6 网络行末尾；EUserv 协议状态栏改为暗色空心点「○ 可用」。
 
 ## 目录
 

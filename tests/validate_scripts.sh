@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.4.0"
+EXPECTED_VERSION="v2.4.1"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -710,8 +710,8 @@ bash -n "$ui_tmp/ui.sh"
     [ "$(status_chip '* 运行中 extra')" = "<G>* 运行</>" ]
     [ "$(status_chip '* 已停止')" = "<Y>* 停止</>" ]
     [ "$(status_chip '* 未安装')" = "<D>o 未装</>" ]
-    [ "$(status_chip 'IPv6 双栈可用')" = "<S>* 双栈</>" ]
-    [ "$(status_chip '纯 IPv6 可用')" = "<C>* 纯v6</>" ]
+    [ "$(status_chip 'IPv6 双栈可用')" = "<D>o 可用</>" ]
+    [ "$(status_chip '纯 IPv6 可用')" = "<D>o 可用</>" ]
     [ "$(status_chip '不适用')" = "<D>o 不适用</>" ]
     # 分隔线最长 60 列（与大字标题同宽），窄屏按终端宽度收短
     SKYBLUE=''; PLAIN=''
