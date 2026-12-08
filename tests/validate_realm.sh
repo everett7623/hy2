@@ -67,6 +67,9 @@ write_exit_node_config
 grep -q '"type": "vless"' "$NODE_CONFIG"
 grep -q '"flow": "xtls-rprx-vision"' "$NODE_CONFIG"
 grep -q '"reality": {' "$NODE_CONFIG"
+grep -q '"max_time_difference": "1m"' "$NODE_CONFIG"
+is_cloudflare_sni www.cloudflare.com
+is_cloudflare_sni demo.workers.dev
 
 # --- URI：AnyTLS 不带 fp，VLESS 带 fp=chrome ---
 NODE_PROTO=anytls
@@ -107,6 +110,8 @@ grep -qF -- '-o PreferredAuthentications=none' realm.sh
 grep -q '确认落地机重装过、信任新的主机密钥？\[y/N\]' realm.sh
 grep -q 'ControlMaster=yes -o ControlPersist=900' realm.sh
 grep -q 'REALM_EXIT_RESULT=ok|' realm.sh
+grep -q 'is_cloudflare_sni()' realm.sh
+grep -q '"max_time_difference": "1m"' realm.sh
 grep -q 'install|deploy) deploy_realm' realm.sh
 
 echo "Realm validation passed."

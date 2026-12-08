@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Realm TCP Relay Management Script
-# 版本：v2.4.1
+# 版本：v2.4.2
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-12-07
+# 更新日期: 2026-12-08
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -115,7 +115,7 @@ REALM_FALLBACK_TAG="${REALM_FALLBACK_TAG:-v2.9.6}"
 REALM_VERSION_TAG=""
 
 # sing-box 下载
-SING_BOX_STABLE_FALLBACK_TAG="${SING_BOX_STABLE_FALLBACK_TAG:-v1.13.14}"
+SING_BOX_STABLE_FALLBACK_TAG="${SING_BOX_STABLE_FALLBACK_TAG:-v1.14.8}"
 SINGBOX_MIN_VERSION="${SINGBOX_MIN_VERSION:-1.12.10}"
 LAST_VERSION_TAG=""
 
@@ -325,6 +325,20 @@ validate_anytls_password() {
 
 validate_ssh_user() {
     printf '%s\n' "$1" | grep -qE '^[a-z_][a-z0-9_.-]{0,31}$'
+}
+
+is_cloudflare_sni() {
+    local _host="$1" _port="${2:-443}" _lower _headers
+    _lower=$(printf '%s' "$_host" | tr '[:upper:]' '[:lower:]')
+    case "$_lower" in
+        cloudflare.com|*.cloudflare.com|cloudflare.net|*.cloudflare.net|workers.dev|*.workers.dev|pages.dev|*.pages.dev)
+            return 0
+            ;;
+    esac
+    command -v curl >/dev/null 2>&1 || return 1
+    _headers=$(curl --noproxy '*' -sSI --connect-timeout 4 --max-time 6 "https://${_host}:${_port}/" 2>/dev/null || true)
+    [ -z "$_headers" ] && return 1
+    printf '%s\n' "$_headers" | grep -qiE '^(cf-ray|cf-cache-status|cf-mitigated):|^server:[[:space:]]*cloudflare'
 }
 
 validate_server_name() {
@@ -1178,7 +1192,8 @@ CFG
             }
           },
           "private_key": "${REALITY_PRIVATE_KEY}",
-          "short_id": ["${SHORT_ID}"]
+          "short_id": ["${SHORT_ID}"],
+          "max_time_difference": "1m"
         }
       }
     }
@@ -2092,6 +2107,11 @@ generate_node_params() {
         _input=$(trim_string "$_input")
         [ -n "$_input" ] && SERVER_NAME="$_input"
         validate_server_name "$SERVER_NAME" || { echo -e "${RED}SNI 域名格式无效${PLAIN}"; return 1; }
+        if is_cloudflare_sni "$SERVER_NAME" "$HANDSHAKE_PORT"; then
+            echo -e "${RED}[安全拦截] ${SERVER_NAME} 位于 Cloudflare CDN 之后，禁止作为 REALITY 回落目标！${PLAIN}"
+            echo -e "${YELLOW}提示：将 REALITY 回落指向 Cloudflare/公共 CDN 易被机房判定为高频回源/开放代理滥用，请更换非 CDN 目标站点。${PLAIN}"
+            return 1
+        fi
         ANYTLS_PASSWORD=""
         UUID=$(generate_uuid) || { echo -e "${RED}生成 UUID 失败${PLAIN}"; return 1; }
         echo -e "${YELLOW}正在生成 REALITY 密钥对...${PLAIN}"
@@ -2395,7 +2415,7 @@ main_menu() {
             _status="${RED}未安装${PLAIN}"
         fi
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Realm TCP Relay Management Script${PLAIN} ${DIM}v2.4.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Realm TCP Relay Management Script${PLAIN} ${DIM}v2.4.2${PLAIN}"
         echo -e "  ${DIM}线路机 realm TCP 转发 + 落地机 AnyTLS / VLESS 节点${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

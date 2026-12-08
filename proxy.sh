@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：HTTP/SOCKS Proxy Management Script
-# 版本：v2.4.1
+# 版本：v2.4.2
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-12-07
+# 更新日期: 2026-12-08
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -104,7 +104,7 @@ PROXY_ALLOW_IPS=""
 NODE_NAME=""
 MANAGED_SING_BOX=0
 LAST_VERSION_TAG=""
-SING_BOX_STABLE_FALLBACK_TAG="${SING_BOX_STABLE_FALLBACK_TAG:-v1.13.14}"
+SING_BOX_STABLE_FALLBACK_TAG="${SING_BOX_STABLE_FALLBACK_TAG:-v1.14.8}"
 INSTALL_BACKUP_DIR=""
 INSTALL_ROLLBACK_ARMED=0
 INSTALL_PREV_INT_TRAP=""
@@ -2623,7 +2623,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.4.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.4.2${PLAIN}"
         echo -e "  ${DIM}适合住宅 IP VPS 解锁场景${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

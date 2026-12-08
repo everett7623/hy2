@@ -4,6 +4,13 @@
 
 ---
 
+## v2.4.2 (2026-12-08)
+
+- **上游兜底版本同步**：`anytls.sh`、`vless.sh`、`proxy.sh`、`landing.sh`、`realm.sh` 的 `SING_BOX_STABLE_FALLBACK_TAG` 从 `v1.13.14` 升级至 `v1.14.8`；`euservhy2.sh` 内置 Hysteria 兜底版本从 `app/v2.9.1` 升级至 `app/v2.14.0`。
+- **安全护栏对齐**：`realm.sh` 落地机 VLESS + REALITY 模式补齐 `is_cloudflare_sni` Cloudflare/CDN 回落拦截与入站 `"max_time_difference": "1m"`，并在 `tests/validate_realm.sh` 与 `tests/validate_scripts.sh` 新增回归锁定测试。
+- **文档、官网与仓库卫生**：`README.md` 与 `docs/ARCHITECTURE.md` 补全 `realm.sh` 清单；`docs/assets/diagrams/relay-landing-topology.svg` 统一为纯 LF 行尾；`docs/index.html` 复制按钮补充非 HTTPS / 剪贴板不可用时的异常兜底；`.gitignore` 新增忽略本地月报目录 `reports/`。
+- 统一版本号升级到 v2.4.2。
+
 ## v2.4.1 (2026-12-07)
 
 - 修复 `install.sh` 首页仪表盘显示位置：将「双栈 / 纯 IPv6 / 纯 IPv4」网络栈标签移至 `IPv4 | IPv6` 网络信息行末尾；协议状态板中 `EUserv` 未安装但网络支持时改为暗色空心点 `○ 可用`，不再显示亮蓝色 `● 双栈` 造成错位与视觉误导。

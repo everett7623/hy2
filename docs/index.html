@@ -424,7 +424,7 @@
     <div class="container header-inner">
       <div class="brand">
         Sing-box Multi-Protocol Tools
-        <span class="brand-ver">v2.4.1</span>
+        <span class="brand-ver">v2.4.2</span>
       </div>
       <nav class="nav-links" aria-label="主导航">
         <a href="#protocols">协议选型</a>
@@ -620,11 +620,30 @@
       if (copyBtn && cmdEl) {
         copyBtn.addEventListener('click', function () {
           var text = cmdEl.textContent.trim();
+          function showCopied() {
+            copyBtn.textContent = '已复制';
+            setTimeout(function () { copyBtn.textContent = '复制命令'; }, 1800);
+          }
+          function fallbackCopy() {
+            try {
+              var range = document.createRange();
+              range.selectNodeContents(cmdEl);
+              var sel = window.getSelection();
+              sel.removeAllRanges();
+              sel.addRange(range);
+              if (document.execCommand && document.execCommand('copy')) {
+                sel.removeAllRanges();
+                showCopied();
+                return;
+              }
+            } catch (e) {}
+            copyBtn.textContent = '请手动复制';
+            setTimeout(function () { copyBtn.textContent = '复制命令'; }, 1800);
+          }
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () {
-              copyBtn.textContent = '已复制';
-              setTimeout(function () { copyBtn.textContent = '复制命令'; }, 1800);
-            });
+            navigator.clipboard.writeText(text).then(showCopied).catch(fallbackCopy);
+          } else {
+            fallbackCopy();
           }
         });
       }

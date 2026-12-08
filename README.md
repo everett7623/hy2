@@ -8,7 +8,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/everett7623/hy2?style=flat&color=yellow)](https://github.com/everett7623/hy2/stargazers)
 [![Last commit](https://img.shields.io/github/last-commit/everett7623/hy2?color=purple)](https://github.com/everett7623/hy2/commits/main)
 
-> 当前版本：v2.4.1（2026-12-07） · 本次更新：修复首页仪表盘网络栈（双栈 / 纯 IPv6 / 纯 IPv4）显示位置，移至 IPv4/IPv6 网络行末尾；EUserv 协议状态栏改为暗色空心点「○ 可用」。
+> 当前版本：v2.4.2（2026-12-08） · 本次更新：sing-box 兜底版本升级至 v1.14.8，EUserv 内置 Hysteria 兜底升级至 app/v2.14.0；`realm.sh` VLESS REALITY 补齐 Cloudflare/CDN 回落拦截与 `max_time_difference: 1m`；同步文档与官网细节修复。
 
 ## 目录
 
@@ -97,6 +97,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/proxy.s
 
 # 家宽 / 落地中转（在线路机上运行）
 bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/landing.sh)
+
+# Realm TCP 中转（在线路机上运行）
+bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/realm.sh)
 
 # EUserv IPv6-only Hysteria 2
 bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/euservhy2.sh)
@@ -376,7 +379,8 @@ VLESS REALITY 节点不受影响：REALITY 依赖 uTLS 指纹，链接里的 `fp
 | `hy2.sh` / `ss.sh` | Hysteria 2 与 Shadowsocks-Rust 管理 |
 | `anytls.sh` / `vless.sh` | sing-box 原生 AnyTLS 与 VLESS 管理 |
 | `proxy.sh` | sing-box 原生 mixed（HTTP + SOCKS5）管理 |
-| `landing.sh` | 家宽 / 落地中转：线路机 AnyTLS 或 VLESS REALITY + 用户态 WireGuard 落地 |
+| `landing.sh` | 家宽 / 落地中转：线路机 AnyTLS 或 VLESS REALITY + 用户态 WireGuard/AnyTLS 落地 |
+| `realm.sh` | Realm TCP 中转：落地机节点 + 线路机纯 TCP 透传转发 |
 | `euservhy2.sh` | EUserv IPv6-only 独立脚本 |
 | `tests/validate_scripts.sh` | Bash 语法、版本、换行和行为验证总入口 |
 | `docs/` | 架构、测试、发布和维护边界 |

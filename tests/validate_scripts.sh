@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.4.1"
+EXPECTED_VERSION="v2.4.2"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -187,8 +187,10 @@ grep -q '^security_audit()' install.sh
 grep -q 'menu_item 4 "安全与滥用自查"' install.sh
 grep -q 'is_cloudflare_sni()' vless.sh
 grep -q 'is_cloudflare_sni()' landing.sh
+grep -q 'is_cloudflare_sni()' realm.sh
 grep -q '"max_time_difference": "1m"' vless.sh
 grep -q '"max_time_difference": "1m"' landing.sh
+grep -q '"max_time_difference": "1m"' realm.sh
 grep -q 'is_cloudflare_domain()' hy2.sh
 grep -q 'is_cloudflare_domain()' euservhy2.sh
 grep -q 'MASQUERADE_MODE="string"' hy2.sh

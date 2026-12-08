@@ -98,6 +98,7 @@ LISTEN_PORT=""
         ├── 选择 VLESS ───────────> 下载 main/vless.sh ────> 按动作参数执行
         ├── 选择 HTTP/SOCKS ──────> 下载 main/proxy.sh ────> 按动作参数执行
         ├── 选择 家宽/落地中转 ───> 下载 main/landing.sh ──> 按动作参数执行
+        ├── 选择 Realm TCP 中转 ──> 下载 main/realm.sh ────> 按动作参数执行
         └── 选择 EUserv IPv6 HY2 ─> 下载 main/euservhy2.sh > 按动作参数执行
 ```
 
@@ -141,7 +142,8 @@ sing-box-multi-protocol-tools/  # 仓库 slug 仍为 hy2，raw URL 不变
 ├── anytls.sh           # sing-box 原生 AnyTLS 管理
 ├── vless.sh            # sing-box 原生 VLESS + REALITY + Vision 管理
 ├── proxy.sh            # sing-box 原生 mixed（HTTP + SOCKS5）管理
-├── landing.sh          # 家宽/落地中转：线路机 AnyTLS / VLESS 入站 + 用户态 WireGuard 到落地机
+├── landing.sh          # 家宽/落地中转：线路机 AnyTLS / VLESS 入站 + 用户态 WireGuard/AnyTLS 到落地机
+├── realm.sh            # Realm TCP 中转：落地机节点 + 线路机纯 TCP 转发
 ├── euservhy2.sh        # EUserv IPv6 Hysteria 2
 ├── CHANGELOG.md        # 更新日志
 ├── CONTRIBUTING.md     # 贡献与开发流程
