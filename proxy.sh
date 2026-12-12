@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：HTTP/SOCKS Proxy Management Script
-# 版本：v2.5.1
+# 版本：v2.5.2
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -666,10 +666,37 @@ is_local_ipv4() {
     ' | grep -qxF "$_target"
 }
 
+get_ipv4_label() {
+    local _ip="$1" _json="" _cc="" _org="" _label=""
+    is_valid_ipv4 "$_ip" || return 1
+    _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
+    if [ -n "$_json" ]; then
+        _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country"[[:space:]]*:/ { print $4; exit }')
+        _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+    fi
+    if [ -z "$_cc" ] && [ -z "$_org" ]; then
+        _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipapi.co/${_ip}/json/" 2>/dev/null || true)
+        if [ -n "$_json" ]; then
+            _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country_code"[[:space:]]*:/ { print $4; exit }')
+            _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+        fi
+    fi
+    _cc=$(printf '%s' "$_cc" | tr -cd 'A-Za-z' | tr '[:lower:]' '[:upper:]')
+    _org=$(printf '%s' "$_org" | tr -cd ' -~' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-42)
+    if [ -n "$_cc" ] && [ -n "$_org" ]; then
+        _label="${_cc} · ${_org}"
+    elif [ -n "$_org" ]; then
+        _label="$_org"
+    elif [ -n "$_cc" ]; then
+        _label="$_cc"
+    fi
+    [ -n "$_label" ] && printf '%s' "$_label"
+}
+
 # 仅当本机检测到 >=2 个公网 IPv4 时询问是否启用双 IP 入出分离（单 IP 机器无任何额外提示）。
 prompt_dualip_split() {
     local -a _ips=() _ifaces=()
-    local _ip _iface _i=0 _def_in="" _def_out="" _ans _input _sel
+    local _ip _iface _i=0 _def_in="" _def_out="" _ans _input _sel _dstep=1
     while read -r _ip _iface; do
         [ -n "$_ip" ] || continue
         _ips+=("$_ip")
@@ -680,15 +707,18 @@ EOF
     [ "${#_ips[@]}" -ge 2 ] || return 0
 
     echo -e "\n${SKYBLUE}--- 检测到多公网 IPv4（支持双 IP 入出分离）---${PLAIN}"
+    echo -e "  ${DIM}正在识别本机各公网 IPv4 的归属地与运营商...${PLAIN}"
     while [ "$_i" -lt "${#_ips[@]}" ]; do
-        local _mark=""
+        local _mark="" _lbl="" _lbl_text=""
+        _lbl=$(get_ipv4_label "${_ips[$_i]}" 2>/dev/null || true)
+        [ -n "$_lbl" ] && _lbl_text="  ${SKYBLUE}[${_lbl}]${PLAIN}"
         if [ -n "${DEFAULT_EGRESS_IPV4:-}" ] && [ "${_ips[$_i]}" = "$DEFAULT_EGRESS_IPV4" ]; then
-            _mark=" ${GREEN}[当前默认出口]${PLAIN}"
+            _mark="  ${GREEN}[当前默认出口]${PLAIN}"
             [ -z "$_def_out" ] && _def_out=$((_i + 1))
         elif [ -z "$_def_in" ]; then
             _def_in=$((_i + 1))
         fi
-        echo -e "  $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_mark}"
+        echo -e "  $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_lbl_text}${_mark}"
         _i=$((_i + 1))
     done
     [ -n "$_def_out" ] || _def_out=1
@@ -703,43 +733,60 @@ EOF
     esac
 
     while true; do
-        read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号或 IPv4]: " _input
-        [ -z "$_input" ] && _input="$_def_in"
-        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
-        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
-            _sel="${_ips[$((_input - 1))]}"
-        else
-            _sel="$_input"
+        if [ "$_dstep" = "1" ]; then
+            while true; do
+                read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号/IPv4，0 取消]: " _input
+                [ -z "$_input" ] && _input="$_def_in"
+                _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+                case "$_input" in
+                    0|q|Q) INGRESS_IP=""; EGRESS_IP=""; return 0 ;;
+                esac
+                if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+                    _sel="${_ips[$((_input - 1))]}"
+                else
+                    _sel="$_input"
+                fi
+                if is_valid_ipv4 "$_sel"; then
+                    INGRESS_IP="$_sel"
+                    _dstep=2
+                    break
+                fi
+                echo -e "${RED}入口 IP 无效，请输入编号、合法 IPv4 或 0 取消${PLAIN}"
+            done
+            continue
         fi
-        if is_valid_ipv4 "$_sel"; then
-            INGRESS_IP="$_sel"
+        local _egress_back=0
+        while true; do
+            if [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
+                read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号/IPv4，0 返回]: " _input
+                [ -z "$_input" ] && _input="$_def_out"
+            else
+                read -r -p "出口 IP（访问网站，如住宅/ISP，可填编号/本机 IPv4，0 返回）: " _input
+            fi
+            _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+            case "$_input" in
+                0|q|Q) _egress_back=1; break ;;
+            esac
+            if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+                _sel="${_ips[$((_input - 1))]}"
+            else
+                _sel="$_input"
+            fi
+            if ! is_valid_ipv4 "$_sel" || [ "$_sel" = "$INGRESS_IP" ]; then
+                echo -e "${RED}出口 IP 无效或与入口 IP 相同${PLAIN}"
+                continue
+            fi
+            if ! is_local_ipv4 "$_sel"; then
+                echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法绑定源地址${PLAIN}"
+                continue
+            fi
+            EGRESS_IP="$_sel"
             break
-        fi
-        echo -e "${RED}入口 IP 无效，请输入编号或合法 IPv4${PLAIN}"
-    done
-
-    while true; do
-        if [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
-            read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号或 IPv4]: " _input
-            [ -z "$_input" ] && _input="$_def_out"
-        else
-            read -r -p "出口 IP（访问网站，如住宅/ISP，可填编号或本机 IPv4）: " _input
-        fi
-        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
-        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
-            _sel="${_ips[$((_input - 1))]}"
-        else
-            _sel="$_input"
-        fi
-        if ! is_valid_ipv4 "$_sel" || [ "$_sel" = "$INGRESS_IP" ]; then
-            echo -e "${RED}出口 IP 无效或与入口 IP 相同${PLAIN}"
+        done
+        if [ "$_egress_back" = "1" ]; then
+            _dstep=1
             continue
         fi
-        if ! is_local_ipv4 "$_sel"; then
-            echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法绑定源地址${PLAIN}"
-            continue
-        fi
-        EGRESS_IP="$_sel"
         break
     done
 
@@ -2796,7 +2843,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.5.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.5.2${PLAIN}"
         echo -e "  ${DIM}适合住宅 IP VPS 解锁场景${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

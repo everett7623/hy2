@@ -1165,6 +1165,27 @@ _dual_out=$(show_config uri </dev/null 2>&1 || true)
 printf '%s\n' "$_dual_out" | grep -q '家宽单机双 IP 节点'
 printf '%s\n' "$_dual_out" | grep -qF "@198.51.100.30:34567"
 ( ! printf '%s\n' "$_dual_out" | grep -qF "@203.0.113.20:34567" )
+
+# IP 归属地与 ASN/运营商识别标签（ipinfo JSON 提取并清理控制字符）
+curl() {
+    case "$*" in
+        *'ipinfo.io/203.0.113.20/json'*) printf '{\n  "ip": "203.0.113.20",\n  "country": "KR",\n  "org": "AS9848 Sejong Telecom"\n}\n' ;;
+        *'ipinfo.io/198.51.100.30/json'*) printf '{\n  "ip": "198.51.100.30",\n  "country": "CN",\n  "org": "AS138415 China Telecom CN2"\n}\n' ;;
+        *) return 1 ;;
+    esac
+}
+[ "$(get_ipv4_label 203.0.113.20)" = "KR · AS9848 Sejong Telecom" ]
+[ "$(get_ipv4_label 198.51.100.30)" = "CN · AS138415 China Telecom CN2" ]
+
+# 部署向导层级返回（输入 0 返回上一级，退出码为 2）
+set +e
+choose_deploy_mode <<< '0' >/dev/null; _rc_mode=$?
+choose_relay_protocol <<< '0' >/dev/null; _rc_proto=$?
+prompt_relay_auto_update <<< '0' >/dev/null; _rc_auto=$?
+set -e
+[ "$_rc_mode" = "2" ]
+[ "$_rc_proto" = "2" ]
+[ "$_rc_auto" = "2" ]
 )
 
 # --- 卸载：线路机，共享核心无其他使用者时随最后一个协议移除 ---

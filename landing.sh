@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 版本：v2.5.1
+# 版本：v2.5.2
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -1147,6 +1147,35 @@ probe_ipv4_via_source() {
         fi
     done
     return 1
+}
+
+# 查询单个公网 IPv4 的归属地与 ASN/运营商标签（如 "KR · AS9848 ..."），
+# 方便用户在多 IP 列表中一眼区分 CN2 入口与住宅/ISP 出口；查询失败时静默返回空。
+get_ipv4_label() {
+    local _ip="$1" _json="" _cc="" _org="" _label=""
+    is_valid_ipv4 "$_ip" || return 1
+    _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
+    if [ -n "$_json" ]; then
+        _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country"[[:space:]]*:/ { print $4; exit }')
+        _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+    fi
+    if [ -z "$_cc" ] && [ -z "$_org" ]; then
+        _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipapi.co/${_ip}/json/" 2>/dev/null || true)
+        if [ -n "$_json" ]; then
+            _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country_code"[[:space:]]*:/ { print $4; exit }')
+            _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+        fi
+    fi
+    _cc=$(printf '%s' "$_cc" | tr -cd 'A-Za-z' | tr '[:lower:]' '[:upper:]')
+    _org=$(printf '%s' "$_org" | tr -cd ' -~' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-42)
+    if [ -n "$_cc" ] && [ -n "$_org" ]; then
+        _label="${_cc} · ${_org}"
+    elif [ -n "$_org" ]; then
+        _label="$_org"
+    elif [ -n "$_cc" ]; then
+        _label="$_cc"
+    fi
+    [ -n "$_label" ] && printf '%s' "$_label"
 }
 
 detect_network() {
@@ -3711,12 +3740,14 @@ choose_relay_protocol() {
     echo -e "\n${SKYBLUE}--- 节点协议（客户端 → 本机）---${PLAIN}"
     echo -e "  [1] AnyTLS（推荐）：自签证书，无需域名，自带流量填充"
     echo -e "  [2] VLESS + REALITY：借用大厂网站握手（原有方案）"
+    echo -e "  [0] 返回上一级"
     while true; do
-        read -r -p "节点协议 [默认 1]: " _input
+        read -r -p "节点协议 [默认 1] (0 返回): " _input
         case "${_input:-1}" in
             1) NODE_PROTO="anytls"; return 0 ;;
             2) NODE_PROTO="vless"; return 0 ;;
-            *) echo -e "${RED}请输入 1 或 2${PLAIN}" ;;
+            0|q|Q) return 2 ;;
+            *) echo -e "${RED}请输入 1 或 2（0 返回上一级）${PLAIN}" ;;
         esac
     done
 }
@@ -3794,80 +3825,102 @@ prompt_relay_port() {
 prompt_exit_target() {
     local _input _default_host="${EXIT_HOST:-}" _default_port="${SSH_PORT:-22}" _default_user="${SSH_USER:-root}"
     local _exit_net="R" _can_reverse=0 _default_net=1 _old_mode="${WG_MODE:-forward}"
-    local _old_type="${TUNNEL_TYPE:-wireguard}" _default_transport=1
+    local _old_type="${TUNNEL_TYPE:-wireguard}" _default_transport=1 _estep=1
     case "$_old_type" in tcp) _default_transport=2 ;; esac
-    echo -e "\n${SKYBLUE}--- 隧道传输（本机 ↔ 落地机）---${PLAIN}"
-    echo -e "  [1] WireGuard（UDP，推荐）：延迟低；落地机主动连接时无需放行端口"
-    echo -e "  [2] TCP 隧道（禁 UDP 时用）：AnyTLS TCP；落地机需放行一个 TCP 端口"
     while true; do
-        read -r -p "隧道传输 [默认 ${_default_transport}]: " _input
-        case "${_input:-$_default_transport}" in
-            1) TUNNEL_TYPE="wireguard"; break ;;
-            2) TUNNEL_TYPE="tcp"; break ;;
-            *) echo -e "${RED}请输入 1 或 2${PLAIN}" ;;
-        esac
-    done
-    # 落地机主动连接需要线路机有可直达的公网 IPv4（NAT 机的 UDP 端口映射不可控）。
-    if [ "$TUNNEL_TYPE" = "tcp" ]; then
-        _can_reverse=0
-        _default_net=2
-    elif [ "${NAT_MODE:-0}" = "0" ] && is_valid_ipv4 "${PUBLIC_IP:-}"; then
-        _can_reverse=1
-    else
-        _default_net=2
-    fi
-    echo -e "\n${SKYBLUE}--- 落地机（家宽机）信息 ---${PLAIN}"
-    echo -e "${DIM}落地机需要：能 SSH 登录、有公网 IPv4 出口。${PLAIN}"
-    if [ "$TUNNEL_TYPE" = "tcp" ]; then
-        echo -e "  ${DIM}[1] 落地机主动连接本机：TCP 隧道本期不支持（AnyTLS 无法反向灌流量）${PLAIN}"
-        echo -e "  [2] 本机主动连接落地机：落地机需放行一个 TCP 端口（面板 / 安全组放行，或路由器端口转发）"
-    else
-        if [ "$_can_reverse" = "1" ]; then
-            echo -e "  [1] 落地机主动连接本机（推荐）：落地机无需放行端口、无需路由器端口转发，家宽换 IP 自动重连"
-        else
-            echo -e "  ${DIM}[1] 落地机主动连接本机：本机是 NAT 机或未确认公网 IPv4，不可用${PLAIN}"
+        if [ "$_estep" = "1" ]; then
+            echo -e "\n${SKYBLUE}--- 隧道传输（本机 ↔ 落地机）---${PLAIN}"
+            echo -e "  [1] WireGuard（UDP，推荐）：延迟低；落地机主动连接时无需放行端口"
+            echo -e "  [2] TCP 隧道（禁 UDP 时用）：AnyTLS TCP；落地机需放行一个 TCP 端口"
+            echo -e "  [0] 返回上一级"
+            while true; do
+                read -r -p "隧道传输 [默认 ${_default_transport}，0 返回]: " _input
+                case "${_input:-$_default_transport}" in
+                    1) TUNNEL_TYPE="wireguard"; _estep=2; break ;;
+                    2) TUNNEL_TYPE="tcp"; _estep=2; break ;;
+                    0|q|Q) return 2 ;;
+                    *) echo -e "${RED}请输入 1 或 2（0 返回上一级）${PLAIN}" ;;
+                esac
+            done
+            continue
         fi
-        # 本机拨号落地机只有一种连法：云主机在面板放行、路由器后做端口转发，只是放行 UDP 的位置不同。
-        echo -e "  [2] 本机主动连接落地机：本机是 NAT 机时使用，落地机需放行一个 UDP 端口（面板 / 安全组放行，或路由器端口转发）"
-    fi
-    while true; do
-        read -r -p "连接方式 [默认 ${_default_net}]: " _input
-        case "${_input:-$_default_net}" in
-            1)
-                if [ "$TUNNEL_TYPE" = "tcp" ]; then
-                    echo -e "${RED}TCP 隧道请选择 2（本机连接落地机）${PLAIN}"
-                    continue
+        if [ "$_estep" = "2" ]; then
+            _can_reverse=0; _default_net=1
+            # 落地机主动连接需要线路机有可直达的公网 IPv4（NAT 机的 UDP 端口映射不可控）。
+            if [ "$TUNNEL_TYPE" = "tcp" ]; then
+                _can_reverse=0
+                _default_net=2
+            elif [ "${NAT_MODE:-0}" = "0" ] && is_valid_ipv4 "${PUBLIC_IP:-}"; then
+                _can_reverse=1
+            else
+                _default_net=2
+            fi
+            echo -e "\n${SKYBLUE}--- 落地机（家宽机）信息 ---${PLAIN}"
+            echo -e "${DIM}落地机需要：能 SSH 登录、有公网 IPv4 出口。${PLAIN}"
+            if [ "$TUNNEL_TYPE" = "tcp" ]; then
+                echo -e "  ${DIM}[1] 落地机主动连接本机：TCP 隧道本期不支持（AnyTLS 无法反向灌流量）${PLAIN}"
+                echo -e "  [2] 本机主动连接落地机：落地机需放行一个 TCP 端口（面板 / 安全组放行，或路由器端口转发）"
+            else
+                if [ "$_can_reverse" = "1" ]; then
+                    echo -e "  [1] 落地机主动连接本机（推荐）：落地机无需放行端口、无需路由器端口转发，家宽换 IP 自动重连"
+                else
+                    echo -e "  ${DIM}[1] 落地机主动连接本机：本机是 NAT 机或未确认公网 IPv4，不可用${PLAIN}"
                 fi
-                if [ "$_can_reverse" = "1" ]; then _exit_net="R"; break; fi
-                echo -e "${RED}本机无法使用 [1]，请选择 2${PLAIN}"
-                ;;
-            2) _exit_net="F"; break ;;
-            *) echo -e "${RED}请输入 1 或 2${PLAIN}" ;;
-        esac
-    done
-    [ "$_exit_net" = "R" ] || \
-        echo -e "${DIM}家宽公网 IP 会变时，建议填写 DDNS 域名：线路机会自动跟随解析变化重连。${PLAIN}"
-    while true; do
-        if [ -n "$_default_host" ]; then
-            read -r -p "落地机公网 IP 或域名 [当前 ${_default_host}]: " _input
-            [ -z "$_input" ] && _input="$_default_host"
-        else
-            read -r -p "落地机公网 IP 或域名: " _input
-        fi
-        _input=$(trim_string "$_input")
-        _input="${_input#[}"
-        _input="${_input%]}"
-        if ! validate_exit_host "$_input"; then
-            echo -e "${RED}地址格式无效，请输入纯 IP 或域名（不含端口、协议）${PLAIN}"
+                # 本机拨号落地机只有一种连法：云主机在面板放行、路由器后做端口转发，只是放行 UDP 的位置不同。
+                echo -e "  [2] 本机主动连接落地机：本机是 NAT 机时使用，落地机需放行一个 UDP 端口（面板 / 安全组放行，或路由器端口转发）"
+            fi
+            echo -e "  [0] 返回上一级"
+            while true; do
+                read -r -p "连接方式 [默认 ${_default_net}，0 返回]: " _input
+                case "${_input:-$_default_net}" in
+                    1)
+                        if [ "$TUNNEL_TYPE" = "tcp" ]; then
+                            echo -e "${RED}TCP 隧道请选择 2（本机连接落地机）${PLAIN}"
+                            continue
+                        fi
+                        if [ "$_can_reverse" = "1" ]; then _exit_net="R"; _estep=3; break; fi
+                        echo -e "${RED}本机无法使用 [1]，请选择 2${PLAIN}"
+                        ;;
+                    2) _exit_net="F"; _estep=3; break ;;
+                    0|q|Q) _estep=1; break ;;
+                    *) echo -e "${RED}请输入 1 或 2（0 返回上一级）${PLAIN}" ;;
+                esac
+            done
             continue
         fi
-        if [ -n "${PUBLIC_IP:-}" ] && [ "$_input" = "$PUBLIC_IP" ]; then
-            echo -e "${RED}落地机地址与本机相同；请在线路机上运行，并填写另一台落地机的地址${PLAIN}"
+        [ "$_exit_net" = "R" ] || \
+            echo -e "${DIM}家宽公网 IP 会变时，建议填写 DDNS 域名：线路机会自动跟随解析变化重连。${PLAIN}"
+        local _host_back=0
+        while true; do
+            if [ -n "$_default_host" ]; then
+                read -r -p "落地机公网 IP 或域名 [当前 ${_default_host}，0 返回上一级]: " _input
+                [ -z "$_input" ] && _input="$_default_host"
+            else
+                read -r -p "落地机公网 IP 或域名 [0 返回上一级]: " _input
+            fi
+            _input=$(trim_string "$_input")
+            case "$_input" in
+                0|q|Q) _host_back=1; break ;;
+            esac
+            _input="${_input#[}"
+            _input="${_input%]}"
+            if ! validate_exit_host "$_input"; then
+                echo -e "${RED}地址格式无效，请输入纯 IP 或域名（不含端口、协议）${PLAIN}"
+                continue
+            fi
+            if [ -n "${PUBLIC_IP:-}" ] && [ "$_input" = "$PUBLIC_IP" ]; then
+                echo -e "${RED}落地机地址与本机相同；请在线路机上运行，并填写另一台落地机的地址${PLAIN}"
+                continue
+            fi
+            break
+        done
+        if [ "$_host_back" = "1" ]; then
+            _estep=2
             continue
         fi
+        EXIT_HOST="$_input"
         break
     done
-    EXIT_HOST="$_input"
     while true; do
         read -r -p "落地机 SSH 端口 [默认 ${_default_port}]: " _input
         [ -z "$_input" ] && _input="$_default_port"
@@ -4057,12 +4110,14 @@ choose_deploy_mode() {
     else
         echo -e "  [2] 单机双 IP（同机优化入口 IP + 住宅/ISP 出口 IP，免隧道）"
     fi
+    echo -e "  [0] 返回主菜单"
     while true; do
-        read -r -p "部署架构 [默认 ${_default_mode}]: " _input
+        read -r -p "部署架构 [默认 ${_default_mode}，0 返回]: " _input
         case "${_input:-$_default_mode}" in
             1) DEPLOY_MODE="relay"; return 0 ;;
             2) DEPLOY_MODE="dualip"; return 0 ;;
-            *) echo -e "${RED}请输入 1 或 2${PLAIN}" ;;
+            0|q|Q) return 2 ;;
+            *) echo -e "${RED}请输入 1 或 2（0 返回）${PLAIN}" ;;
         esac
     done
 }
@@ -4084,16 +4139,19 @@ EOF
     echo -e "${DIM}说明：入口 IP 填进客户端分享链接（如 CN2 副 IP）；出口 IP 用于绑定出站源地址（如住宅/ISP 主 IP）。${PLAIN}"
     echo -e "${DIM}不修改系统 ip rule / ip route；同网卡双 IP 下按源 IP 绑定会自动命中系统策略路由。${PLAIN}"
     if [ "${#_ips[@]}" -gt 0 ]; then
+        echo -e "  ${DIM}正在识别本机各公网 IPv4 的归属地与运营商...${PLAIN}"
         echo -e "  检测到本机公网 IPv4："
         while [ "$_i" -lt "${#_ips[@]}" ]; do
-            local _mark=""
+            local _mark="" _lbl="" _lbl_text=""
+            _lbl=$(get_ipv4_label "${_ips[$_i]}" 2>/dev/null || true)
+            [ -n "$_lbl" ] && _lbl_text="  ${SKYBLUE}[${_lbl}]${PLAIN}"
             if [ -n "${DEFAULT_EGRESS_IPV4:-}" ] && [ "${_ips[$_i]}" = "$DEFAULT_EGRESS_IPV4" ]; then
-                _mark=" ${GREEN}[当前默认出口]${PLAIN}"
+                _mark="  ${GREEN}[当前默认出口]${PLAIN}"
                 [ -z "$_def_out" ] && _def_out=$((_i + 1))
             elif [ -z "$_def_in" ]; then
                 _def_in=$((_i + 1))
             fi
-            echo -e "    $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_mark}"
+            echo -e "    $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_lbl_text}${_mark}"
             _i=$((_i + 1))
         done
     else
@@ -4106,60 +4164,79 @@ EOF
         fi
     fi
 
-    # 1. 选择入口 IP（客户端连接）
+    local _dstep=1
     while true; do
-        if [ -n "${INGRESS_IP:-}" ] && is_valid_ipv4 "$INGRESS_IP"; then
-            read -r -p "入口 IP（客户端连接，如 CN2）[当前 ${INGRESS_IP}，可填编号或 IPv4]: " _input
-            [ -z "$_input" ] && _input="$INGRESS_IP"
-        elif [ -n "$_def_in" ]; then
-            read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号或 IPv4]: " _input
-            [ -z "$_input" ] && _input="$_def_in"
-        else
-            read -r -p "入口 IP（客户端连接，如 CN2，输入 IPv4）: " _input
+        if [ "$_dstep" = "1" ]; then
+            # 1. 选择入口 IP（客户端连接）
+            while true; do
+                if [ -n "${INGRESS_IP:-}" ] && is_valid_ipv4 "$INGRESS_IP"; then
+                    read -r -p "入口 IP（客户端连接，如 CN2）[当前 ${INGRESS_IP}，可填编号/IPv4，0 返回]: " _input
+                    [ -z "$_input" ] && _input="$INGRESS_IP"
+                elif [ -n "$_def_in" ]; then
+                    read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号/IPv4，0 返回]: " _input
+                    [ -z "$_input" ] && _input="$_def_in"
+                else
+                    read -r -p "入口 IP（客户端连接，如 CN2，输入 IPv4，0 返回）: " _input
+                fi
+                _input=$(trim_string "$_input")
+                case "$_input" in
+                    0|q|Q) return 2 ;;
+                esac
+                if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+                    _sel="${_ips[$((_input - 1))]}"
+                else
+                    _sel="$_input"
+                fi
+                if is_valid_ipv4 "$_sel"; then
+                    INGRESS_IP="$_sel"
+                    _dstep=2
+                    break
+                fi
+                echo -e "${RED}入口 IP 无效，请输入列表编号、合法 IPv4 或 0 返回${PLAIN}"
+            done
+            continue
         fi
-        _input=$(trim_string "$_input")
-        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
-            _sel="${_ips[$((_input - 1))]}"
-        else
-            _sel="$_input"
-        fi
-        if is_valid_ipv4 "$_sel"; then
-            INGRESS_IP="$_sel"
-            break
-        fi
-        echo -e "${RED}入口 IP 无效，请输入列表编号或合法 IPv4${PLAIN}"
-    done
 
-    # 2. 选择出口 IP（出站源地址绑定，必须为本机网卡已有 IPv4）
-    while true; do
-        if [ -n "${EGRESS_IP:-}" ] && is_valid_ipv4 "$EGRESS_IP" && [ "$EGRESS_IP" != "$INGRESS_IP" ]; then
-            read -r -p "出口 IP（访问网站，如住宅/ISP）[当前 ${EGRESS_IP}，可填编号或 IPv4]: " _input
-            [ -z "$_input" ] && _input="$EGRESS_IP"
-        elif [ -n "$_def_out" ] && [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
-            read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号或 IPv4]: " _input
-            [ -z "$_input" ] && _input="$_def_out"
-        else
-            read -r -p "出口 IP（访问网站，如住宅/ISP，输入本机 IPv4）: " _input
-        fi
-        _input=$(trim_string "$_input")
-        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
-            _sel="${_ips[$((_input - 1))]}"
-        else
-            _sel="$_input"
-        fi
-        if ! is_valid_ipv4 "$_sel"; then
-            echo -e "${RED}出口 IP 无效，请输入列表编号或合法 IPv4${PLAIN}"
+        # 2. 选择出口 IP（出站源地址绑定，必须为本机网卡已有 IPv4）
+        local _egress_back=0
+        while true; do
+            if [ -n "${EGRESS_IP:-}" ] && is_valid_ipv4 "$EGRESS_IP" && [ "$EGRESS_IP" != "$INGRESS_IP" ]; then
+                read -r -p "出口 IP（访问网站，如住宅/ISP）[当前 ${EGRESS_IP}，可填编号/IPv4，0 返回]: " _input
+                [ -z "$_input" ] && _input="$EGRESS_IP"
+            elif [ -n "$_def_out" ] && [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
+                read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号/IPv4，0 返回]: " _input
+                [ -z "$_input" ] && _input="$_def_out"
+            else
+                read -r -p "出口 IP（访问网站，如住宅/ISP，输入本机 IPv4，0 返回）: " _input
+            fi
+            _input=$(trim_string "$_input")
+            case "$_input" in
+                0|q|Q) _egress_back=1; break ;;
+            esac
+            if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+                _sel="${_ips[$((_input - 1))]}"
+            else
+                _sel="$_input"
+            fi
+            if ! is_valid_ipv4 "$_sel"; then
+                echo -e "${RED}出口 IP 无效，请输入列表编号、合法 IPv4 或 0 返回${PLAIN}"
+                continue
+            fi
+            if [ "$_sel" = "$INGRESS_IP" ]; then
+                echo -e "${RED}出口 IP 不能与入口 IP (${INGRESS_IP}) 相同${PLAIN}"
+                continue
+            fi
+            if ! is_local_ipv4 "$_sel"; then
+                echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法通过 inet4_bind_address 绑定出站源地址${PLAIN}"
+                continue
+            fi
+            EGRESS_IP="$_sel"
+            break
+        done
+        if [ "$_egress_back" = "1" ]; then
+            _dstep=1
             continue
         fi
-        if [ "$_sel" = "$INGRESS_IP" ]; then
-            echo -e "${RED}出口 IP 不能与入口 IP (${INGRESS_IP}) 相同${PLAIN}"
-            continue
-        fi
-        if ! is_local_ipv4 "$_sel"; then
-            echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法通过 inet4_bind_address 绑定出站源地址${PLAIN}"
-            continue
-        fi
-        EGRESS_IP="$_sel"
         break
     done
 
@@ -4210,13 +4287,43 @@ deploy_dualip() {
         return 1
     fi
 
-    prompt_dualip_addresses || return 1
-    if [ "$_reuse" = "1" ]; then
-        echo -e "${DIM}节点协议: $(relay_protocol_label)（沿用现有）${PLAIN}"
-    else
-        choose_relay_protocol
-    fi
-    prompt_relay_auto_update
+    local _step=1 _rc=0
+    while true; do
+        case "$_step" in
+            1)
+                prompt_dualip_addresses; _rc=$?
+                if [ "$_rc" -eq 2 ]; then
+                    return 2
+                elif [ "$_rc" -ne 0 ]; then
+                    return 1
+                fi
+                _step=2
+                ;;
+            2)
+                if [ "$_reuse" = "1" ]; then
+                    echo -e "${DIM}节点协议: $(relay_protocol_label)（沿用现有）${PLAIN}"
+                    _step=3
+                else
+                    choose_relay_protocol; _rc=$?
+                    if [ "$_rc" -eq 2 ]; then
+                        _step=1
+                    elif [ "$_rc" -ne 0 ]; then
+                        return 1
+                    else
+                        _step=3
+                    fi
+                fi
+                ;;
+            3)
+                prompt_relay_auto_update; _rc=$?
+                if [ "$_rc" -eq 2 ]; then
+                    [ "$_reuse" = "1" ] && _step=1 || _step=2
+                else
+                    break
+                fi
+                ;;
+        esac
+    done
 
     backup_current_install || {
         echo -e "${RED}无法创建安装备份，已取消操作${PLAIN}"
@@ -4284,7 +4391,7 @@ deploy_dualip() {
 
 deploy_landing() {
     local _role _reuse=0 _answer _params="" _remote_ok=0 _port_warn=0
-    local DEPLOY_MODE="relay"
+    local DEPLOY_MODE="relay" _rc=0 _step=1 _back_to_mode=0
     clear_screen
     print_deploy_intro
     _role=$(installed_role 2>/dev/null || true)
@@ -4294,37 +4401,83 @@ deploy_landing() {
         return 1
     fi
     install_dependencies || { read -r -p "按回车键返回主菜单..." _; return 1; }
-    choose_deploy_mode
-    if [ "$DEPLOY_MODE" = "dualip" ]; then
-        deploy_dualip "$_role"
-        return $?
-    fi
-    ensure_ssh_client || { read -r -p "按回车键返回主菜单..." _; return 1; }
+    while true; do
+        choose_deploy_mode; _rc=$?
+        if [ "$_rc" -eq 2 ]; then
+            return 0
+        elif [ "$_rc" -ne 0 ]; then
+            return 1
+        fi
+        if [ "$DEPLOY_MODE" = "dualip" ]; then
+            deploy_dualip "$_role"; _rc=$?
+            [ "$_rc" -eq 2 ] && continue
+            return "$_rc"
+        fi
+        ensure_ssh_client || { read -r -p "按回车键返回主菜单..." _; return 1; }
 
-    if [ "$_role" = "relay" ] && read_config >/dev/null 2>&1; then
-        echo -e "${YELLOW}检测到已有家宽中转节点。${PLAIN}"
-        read -r -p "保留现有节点参数（客户端无需更新链接）？[Y/n]: " _answer
-        case "$_answer" in
-            [nN]*) _reuse=0 ;;
-            *) _reuse=1 ;;
-        esac
-    else
-        reset_config_vars
-    fi
-    detect_network
-    if [ "$HAS_IPV4" = "0" ] && [ "$HAS_IPV6" = "0" ]; then
-        echo -e "${RED}本机网络不可用，无法部署${PLAIN}"
-        read -r -p "按回车键返回主菜单..." _
-        return 1
-    fi
+        _reuse=0
+        if [ "$_role" = "relay" ] && read_config >/dev/null 2>&1; then
+            echo -e "${YELLOW}检测到已有家宽中转节点。${PLAIN}"
+            read -r -p "保留现有节点参数（客户端无需更新链接）？[Y/n，0 返回]: " _answer
+            case "$_answer" in
+                0|q|Q) continue ;;
+                [nN]*) _reuse=0 ;;
+                *) _reuse=1 ;;
+            esac
+        else
+            reset_config_vars
+        fi
+        detect_network
+        if [ "$HAS_IPV4" = "0" ] && [ "$HAS_IPV6" = "0" ]; then
+            echo -e "${RED}本机网络不可用，无法部署${PLAIN}"
+            read -r -p "按回车键返回主菜单..." _
+            return 1
+        fi
 
-    if [ "$_reuse" = "1" ]; then
-        echo -e "${DIM}节点协议: $(relay_protocol_label)（沿用现有）${PLAIN}"
-    else
-        choose_relay_protocol
-    fi
-    prompt_exit_target || return 1
-    prompt_relay_auto_update
+        _step=1; _back_to_mode=0
+        while true; do
+            case "$_step" in
+                1)
+                    if [ "$_reuse" = "1" ]; then
+                        echo -e "${DIM}节点协议: $(relay_protocol_label)（沿用现有）${PLAIN}"
+                        _step=2
+                    else
+                        choose_relay_protocol; _rc=$?
+                        if [ "$_rc" -eq 2 ]; then
+                            _back_to_mode=1; break
+                        elif [ "$_rc" -ne 0 ]; then
+                            return 1
+                        else
+                            _step=2
+                        fi
+                    fi
+                    ;;
+                2)
+                    prompt_exit_target; _rc=$?
+                    if [ "$_rc" -eq 2 ]; then
+                        if [ "$_reuse" = "1" ]; then
+                            _back_to_mode=1; break
+                        fi
+                        _step=1
+                    elif [ "$_rc" -ne 0 ]; then
+                        return 1
+                    else
+                        _step=3
+                    fi
+                    ;;
+                3)
+                    prompt_relay_auto_update; _rc=$?
+                    if [ "$_rc" -eq 2 ]; then
+                        _step=2
+                    else
+                        break
+                    fi
+                    ;;
+            esac
+        done
+        [ "$_back_to_mode" = "1" ] && continue
+        break
+    done
 
     backup_current_install || {
         echo -e "${RED}无法创建安装备份，已取消操作${PLAIN}"
@@ -5197,14 +5350,16 @@ relay_auto_update_enabled() {
 prompt_relay_auto_update() {
     local _input
     if relay_auto_update_enabled; then
-        read -r -p "本机（线路机）已开启每周自动更新 sing-box，保留？[Y/n]: " _input
+        read -r -p "本机已开启每周自动更新 sing-box，保留？[Y/n，0 返回上一级]: " _input
     else
-        read -r -p "本机（线路机）也开启每周自动更新 sing-box（推荐）？[Y/n]: " _input
+        read -r -p "本机也开启每周自动更新 sing-box（推荐）？[Y/n，0 返回上一级]: " _input
     fi
     case "$_input" in
+        0|q|Q) return 2 ;;
         [nN]*) RELAY_AUTO_UPDATE=0 ;;
         *) RELAY_AUTO_UPDATE=1 ;;
     esac
+    return 0
 }
 
 # 部署成功后才调用：部署失败回滚时不会在线路机留下定时任务。
@@ -5573,7 +5728,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.5.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.5.2${PLAIN}"
         echo -e "  ${DIM}线路机 + 落地机 / 家宽机（sing-box WireGuard）${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

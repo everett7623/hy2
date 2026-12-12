@@ -17,7 +17,7 @@
 
 </div>
 
-> 当前版本：v2.5.1（2026-12-12） · 本次更新：全面升级项目 README 文档，新增「30 秒场景选型」「一机双 IP 同机入出分离架构与实操指南」与结构化排障折叠区；延续 v2.5.0 全协议双 IP 源地址绑定与 `landing.sh` 单机双 IP 出口闭环验真能力。
+> 当前版本：v2.5.2（2026-12-12） · 本次更新：`landing.sh` 部署向导各层级补齐 `0` 返回上一级 / 返回主菜单；全协议多 IP 选择列表新增自动识别并标注每枚 IPv4 的归属地与 ASN/运营商（如 `[KR · AS9848 ...]` / `[CN · AS138415 ...]`），一眼区分 CN2 入口与住宅出口。
 
 ![Sing-box Multi-Protocol Tools 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
 

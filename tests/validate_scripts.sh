@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.5.1"
+EXPECTED_VERSION="v2.5.2"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -325,7 +325,11 @@ grep -q '单机双IP' install.sh
 for script in anytls.sh vless.sh proxy.sh hy2.sh ss.sh; do
     grep -q '^prompt_dualip_split()' "$script"
     grep -q '^list_local_public_ipv4s()' "$script"
+    grep -q '^get_ipv4_label()' "$script"
 done
+grep -q '^get_ipv4_label()' landing.sh
+grep -q '\[0\] 返回上一级' landing.sh
+grep -q '\[0\] 返回主菜单' landing.sh
 grep -qF '\"inet4_bind_address\": \"${EGRESS_IP}\"' anytls.sh
 grep -qF '\"inet4_bind_address\": \"${EGRESS_IP}\"' vless.sh
 grep -qF '\"inet4_bind_address\": \"${EGRESS_IP}\"' proxy.sh
