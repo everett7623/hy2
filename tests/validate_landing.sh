@@ -1174,8 +1174,8 @@ curl() {
         *) return 1 ;;
     esac
 }
-[ "$(get_ipv4_label 203.0.113.20)" = "KR · AS9848 Sejong Telecom" ]
-[ "$(get_ipv4_label 198.51.100.30)" = "CN · AS138415 China Telecom CN2" ]
+[ "$(get_ipv4_label 203.0.113.20)" = "韩国 (KR) · AS9848 Sejong Telecom" ]
+[ "$(get_ipv4_label 198.51.100.30)" = "中国/优化线路 (CN) · AS138415 China Telecom CN2" ]
 
 # 部署向导层级返回（输入 0 返回上一级，退出码为 2）
 set +e

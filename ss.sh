@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Shadowsocks-Rust Management Script
-# 版本：v2.5.2
+# 版本：v2.5.3
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -306,7 +306,7 @@ is_local_ipv4() {
 }
 
 get_ipv4_label() {
-    local _ip="$1" _json="" _cc="" _org="" _label=""
+    local _ip="$1" _json="" _cc="" _org="" _cn_name="" _label=""
     is_valid_ipv4 "$_ip" || return 1
     _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
     if [ -n "$_json" ]; then
@@ -322,19 +322,36 @@ get_ipv4_label() {
     fi
     _cc=$(printf '%s' "$_cc" | tr -cd 'A-Za-z' | tr '[:lower:]' '[:upper:]')
     _org=$(printf '%s' "$_org" | tr -cd ' -~' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-42)
-    if [ -n "$_cc" ] && [ -n "$_org" ]; then
-        _label="${_cc} · ${_org}"
+    case "$_cc" in
+        CN) _cn_name="中国/优化线路 (CN)" ;;
+        KR) _cn_name="韩国 (KR)" ;;
+        JP) _cn_name="日本 (JP)" ;;
+        HK) _cn_name="香港 (HK)" ;;
+        TW) _cn_name="台湾 (TW)" ;;
+        SG) _cn_name="新加坡 (SG)" ;;
+        US) _cn_name="美国 (US)" ;;
+        GB) _cn_name="英国 (GB)" ;;
+        DE) _cn_name="德国 (DE)" ;;
+        FR) _cn_name="法国 (FR)" ;;
+        NL) _cn_name="荷兰 (NL)" ;;
+        CA) _cn_name="加拿大 (CA)" ;;
+        AU) _cn_name="澳大利亚 (AU)" ;;
+        "") _cn_name="" ;;
+        *)  _cn_name="$_cc" ;;
+    esac
+    if [ -n "$_cn_name" ] && [ -n "$_org" ]; then
+        _label="${_cn_name} · ${_org}"
     elif [ -n "$_org" ]; then
         _label="$_org"
-    elif [ -n "$_cc" ]; then
-        _label="$_cc"
+    elif [ -n "$_cn_name" ]; then
+        _label="$_cn_name"
     fi
     [ -n "$_label" ] && printf '%s' "$_label"
 }
 
 # 仅当本机检测到 >=2 个公网 IPv4 时询问是否启用双 IP 入出分离（单 IP 机器无任何额外提示）。
 prompt_dualip_split() {
-    local -a _ips=() _ifaces=()
+    local -a _ips=() _ifaces=() _labels=()
     local _ip _iface _i=0 _def_in="" _def_out="" _ans _input _sel _dstep=1
     while read -r _ip _iface; do
         [ -n "$_ip" ] || continue
@@ -346,26 +363,38 @@ EOF
     [ "${#_ips[@]}" -ge 2 ] || return 0
 
     echo -e "\n${SKYBLUE}--- 检测到多公网 IPv4（支持双 IP 入出分离）---${PLAIN}"
-    echo -e "  ${DIM}正在识别本机各公网 IPv4 的归属地与运营商...${PLAIN}"
+    echo -e "  ${DIM}· 入口 IP ＝ 你的手机/电脑连它（选优化线路/CN2，晚高峰不卡）${PLAIN}"
+    echo -e "  ${DIM}· 出口 IP ＝ 访问网站时显示的 IP（选住宅/家宽主 IP，解锁流媒体/AI）${PLAIN}"
+    echo -e "  ${DIM}正在识别本机各公网 IPv4 的地区与用途...${PLAIN}"
     while [ "$_i" -lt "${#_ips[@]}" ]; do
-        local _mark="" _lbl="" _lbl_text=""
-        _lbl=$(get_ipv4_label "${_ips[$_i]}" 2>/dev/null || true)
-        [ -n "$_lbl" ] && _lbl_text="  ${SKYBLUE}[${_lbl}]${PLAIN}"
+        _labels+=("$(get_ipv4_label "${_ips[$_i]}" 2>/dev/null || true)")
         if [ -n "${DEFAULT_EGRESS_IPV4:-}" ] && [ "${_ips[$_i]}" = "$DEFAULT_EGRESS_IPV4" ]; then
-            _mark="  ${GREEN}[当前默认出口]${PLAIN}"
             [ -z "$_def_out" ] && _def_out=$((_i + 1))
         elif [ -z "$_def_in" ]; then
             _def_in=$((_i + 1))
         fi
-        echo -e "  $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_lbl_text}${_mark}"
         _i=$((_i + 1))
     done
     [ -n "$_def_out" ] || _def_out=1
     if [ -z "$_def_in" ] || [ "$_def_in" = "$_def_out" ]; then
         [ "$_def_out" = "1" ] && _def_in=2 || _def_in=1
     fi
+    _i=0
+    while [ "$_i" -lt "${#_ips[@]}" ]; do
+        local _idx=$((_i + 1)) _role_tag="" _lbl_text="" _ip_note=""
+        if [ "$_idx" = "$_def_out" ]; then
+            _role_tag="  ${GREEN}${BOLD}【推荐作出口·访问网站】${PLAIN}"
+            _ip_note="（系统默认主IP）"
+        elif [ "$_idx" = "$_def_in" ]; then
+            _role_tag="  ${YELLOW}${BOLD}【推荐作入口·设备连接】${PLAIN}"
+            _ip_note="（副IP）"
+        fi
+        [ -n "${_labels[$_i]}" ] && _lbl_text="  ${SKYBLUE}${_labels[$_i]}${PLAIN}"
+        echo -e "  ${_idx}) ${_ips[$_i]} (${_ifaces[$_i]})${_role_tag}${_lbl_text}${DIM}${_ip_note}${PLAIN}"
+        _i=$((_i + 1))
+    done
 
-    read -r -p "是否启用「双 IP 入出分离」（如 CN2 入口 + 住宅/ISP 出口）？[y/N]: " _ans
+    read -r -p "是否启用「双 IP 入出分离」（选 y 后直接连按两次回车即可）？[y/N]: " _ans
     case "$_ans" in
         [yY]*) ;;
         *) return 0 ;;
@@ -374,7 +403,7 @@ EOF
     while true; do
         if [ "$_dstep" = "1" ]; then
             while true; do
-                read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号/IPv4，0 取消]: " _input
+                read -r -p "第 1 步｜入口 IP（设备连接）[直接回车=选 ${_def_in}: ${_ips[$((_def_in - 1))]}，0 取消]: " _input
                 [ -z "$_input" ] && _input="$_def_in"
                 _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
                 case "$_input" in
@@ -397,10 +426,10 @@ EOF
         local _egress_back=0
         while true; do
             if [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
-                read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号/IPv4，0 返回]: " _input
+                read -r -p "第 2 步｜出口 IP（访问网站）[直接回车=选 ${_def_out}: ${_ips[$((_def_out - 1))]}，0 返回]: " _input
                 [ -z "$_input" ] && _input="$_def_out"
             else
-                read -r -p "出口 IP（访问网站，如住宅/ISP，可填编号/本机 IPv4，0 返回）: " _input
+                read -r -p "第 2 步｜出口 IP（访问网站，可填编号/本机 IPv4，0 返回）: " _input
             fi
             _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
             case "$_input" in
@@ -2385,7 +2414,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.5.2${PLAIN}"
+        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.5.3${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"
