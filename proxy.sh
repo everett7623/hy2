@@ -1,10 +1,9 @@
 #!/bin/bash
 #====================================================================================
 # 项目：HTTP/SOCKS Proxy Management Script
-# 版本：v2.5.7
+# 版本：v2.5.8
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
@@ -2888,14 +2887,13 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.5.7${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.5.8${PLAIN}"
         echo -e "  ${DIM}适合住宅 IP VPS 解锁场景${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "  实现    : ${YELLOW}sing-box 原生 mixed 入站 (HTTP+SOCKS5)${PLAIN}"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
         echo -e "  VPS 测评 : https://vpsknow.com"
-        echo -e "  推荐社区 : https://nodeloc.com"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
         echo -e "  当前状态: $STATUS${_ver_line}"
         echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"

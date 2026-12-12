@@ -2,10 +2,9 @@
 #====================================================================================
 # 项目：Proxy Suite — 多协议一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.5.7
+# 版本：v2.5.8
 # GitHub  : https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
 #====================================================================================
 
@@ -667,7 +666,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.5.7${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.5.8${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -684,11 +683,11 @@ show_header() {
         echo -e "$_title"
         [ -n "$_state" ] && echo -e "  ${_state}"
     fi
-    if [ "$(term_cols)" -ge 80 ]; then
-        echo -e "  ${DIM}项目${PLAIN} ${YELLOW}github.com/everett7623/hy2${PLAIN}  ${DIM}${GLYPH_MID}${PLAIN}  ${DIM}VPS 测评${PLAIN} ${GREEN}vpsknow.com${PLAIN}  ${DIM}${GLYPH_MID}${PLAIN}  ${DIM}社区${PLAIN} ${SKYBLUE}nodeloc.com${PLAIN}"
+    if [ "$(term_cols)" -ge 64 ]; then
+        echo -e "  ${DIM}项目${PLAIN} ${YELLOW}github.com/everett7623/hy2${PLAIN}  ${DIM}${GLYPH_MID}${PLAIN}  ${DIM}VPS 测评${PLAIN} ${GREEN}vpsknow.com${PLAIN}"
     else
         echo -e "  ${DIM}项目${PLAIN} ${YELLOW}github.com/everett7623/hy2${PLAIN}"
-        echo -e "  ${DIM}VPS 测评${PLAIN} ${GREEN}vpsknow.com${PLAIN}  ${DIM}${GLYPH_MID}${PLAIN}  ${DIM}推荐社区${PLAIN} ${SKYBLUE}nodeloc.com${PLAIN}"
+        echo -e "  ${DIM}VPS 测评${PLAIN} ${GREEN}vpsknow.com${PLAIN}"
     fi
     print_rule 1
 }
@@ -1266,7 +1265,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.5.7" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.5.8" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 

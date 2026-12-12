@@ -4,6 +4,11 @@
 
 ---
 
+## v2.5.8 (2026-12-12)
+
+- **移除原社区外链（`nodeloc.com`）**：清理主入口、各协议子菜单、`README.md` 与 `docs/index.html` 中的社区推荐项，顶栏精简为项目地址 + `vpsknow.com`（VPS 测评）。
+- 同步更新 `tests/validate_scripts.sh` 断言与全部脚本统一版本号至 v2.5.8。
+
 ## v2.5.7 (2026-12-12)
 
 - **新增推荐站点 `vpsknow.com`（VPS 测评）**：

@@ -6,7 +6,7 @@
 
 Bash 脚本集合，用于在 Linux VPS 上一键部署和管理 VLESS、AnyTLS、Hysteria 2、Shadowsocks-Rust。脚本通过 `curl | bash` 从 GitHub `main` 分支远程执行。
 
-当前版本：v2.5.7 (2026-12-12)
+当前版本：v2.5.8 (2026-12-12)
 
 ## 关键约束
 

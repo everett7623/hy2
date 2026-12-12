@@ -17,7 +17,7 @@
 
 </div>
 
-> 当前版本：v2.5.7（2026-12-12） · 本次更新：主菜单顶栏、各协议子菜单与文档新增推荐站点 [vpsknow.com](https://vpsknow.com)（VPS 测评）。
+> 当前版本：v2.5.8（2026-12-12） · 本次更新：精简顶栏与子菜单外链，仅保留项目仓库与推荐站点 [vpsknow.com](https://vpsknow.com)（VPS 测评），移除原社区外链。
 
 ![Proxy Suite 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
 
@@ -420,7 +420,6 @@ git diff --check
 | --- | --- |
 | GitHub | [everett7623/hy2](https://github.com/everett7623/hy2) |
 | VPS 测评 | [vpsknow.com](https://vpsknow.com) |
-| 推荐社区 | [nodeloc.com](https://nodeloc.com) |
 | 许可证 | [MIT](LICENSE) |
 
 > 本项目仅供学习、技术研究与网络协议交流使用。请遵守所在地法律法规及云服务商服务条款，使用本项目产生的任何风险与后果由使用者自行承担。
