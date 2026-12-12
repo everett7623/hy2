@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.4.2"
+EXPECTED_VERSION="v2.5.0"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -317,6 +317,20 @@ grep -q 'TCP 隧道本期不支持' landing.sh
 grep -q 'TUNNEL_TYPE' landing.sh
 grep -q 'landing-tunnel-cert' landing.sh
 grep -q '"tag": "tunnel-out"' landing.sh
+# 单机双 IP（同机优化入口 + 住宅/ISP 出口，源地址绑定免隧道）回归锁
+grep -q '^write_dualip_config()' landing.sh
+grep -q '^verify_dualip_egress()' landing.sh
+grep -q '"tag": "egress-out"' landing.sh
+grep -q '单机双IP' install.sh
+for script in anytls.sh vless.sh proxy.sh hy2.sh ss.sh; do
+    grep -q '^prompt_dualip_split()' "$script"
+    grep -q '^list_local_public_ipv4s()' "$script"
+done
+grep -qF '\"inet4_bind_address\": \"${EGRESS_IP}\"' anytls.sh
+grep -qF '\"inet4_bind_address\": \"${EGRESS_IP}\"' vless.sh
+grep -qF '\"inet4_bind_address\": \"${EGRESS_IP}\"' proxy.sh
+grep -q 'bindIPv4: ${EGRESS_IP}' hy2.sh
+grep -q 'outbound_bind_addr' ss.sh
 # set -e 不会因为 `! cmd` 失败而退出，否定断言必须包进子 shell：( ! cmd )。
 ( ! grep -qE 'A：公网直达|B：真·家宽|场景 [AB]|\[3\] ' landing.sh )
 grep -q '已放行 UDP' landing.sh

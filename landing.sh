@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 版本：v2.4.2
+# 版本：v2.5.0
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-12-08
+# 更新日期: 2026-12-12
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: KVM / 独立服务器 / OpenVZ / LXC（用户态 WireGuard，不依赖内核模块）
@@ -165,6 +165,9 @@ RELAY_HOST=""
 EXIT_HOST=""
 EXIT_IPV4=""
 EXIT_HAS_IPV6=0
+# 单机双 IP 模式：同机将优化线路 IP（如 CN2）作为客户端入口，将住宅/ISP IP 作为源地址绑定出口。
+INGRESS_IP=""
+EGRESS_IP=""
 SSH_PORT="22"
 SSH_USER="root"
 PROBE_PORT=""
@@ -1093,6 +1096,57 @@ get_native_local_ipv4() {
     ip -4 addr show dev "$_iface" scope global 2>/dev/null | awk '
         /inet / { addr=$2; sub(/\/.*/, "", addr); print addr; exit }
     '
+}
+
+# 枚举本机所有原生公网 IPv4（排除私网、回环及 WARP/Docker/隧道网卡），输出 "<ip> <iface>"。
+list_local_public_ipv4s() {
+    command -v ip >/dev/null 2>&1 || return 0
+    local _ip _iface _seen=""
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        is_valid_ipv4 "$_ip" || continue
+        is_private_ipv4 "$_ip" && continue
+        case " $_seen " in
+            *" $_ip "*) continue ;;
+        esac
+        _seen="${_seen} ${_ip}"
+        printf '%s %s\n' "$_ip" "$_iface"
+    done <<EOF
+$(ip -4 addr show scope global 2>/dev/null | awk '
+    /^[0-9]+:/ { iface=$2; sub(/:.*/, "", iface) }
+    /inet / && iface !~ /^(lo|wgcf|warp|tun|wg|tailscale|zt|docker|br-|veth|virbr|cni|flannel)/ {
+        addr=$2; sub(/\/.*/, "", addr);
+        print addr, iface
+    }
+')
+EOF
+}
+
+count_local_public_ipv4s() {
+    list_local_public_ipv4s | awk 'NF >= 1 { c++ } END { print c + 0 }'
+}
+
+is_local_ipv4() {
+    local _target="$1"
+    is_valid_ipv4 "$_target" || return 1
+    command -v ip >/dev/null 2>&1 || return 1
+    ip -4 addr show 2>/dev/null | awk '
+        /inet / { addr=$2; sub(/\/.*/, "", addr); print addr }
+    ' | grep -qxF "$_target"
+}
+
+# 使用指定本机源 IPv4（curl --interface <IP>，绑定源地址以命中系统策略路由）探测公网出口。
+probe_ipv4_via_source() {
+    local _src_ip="$1" _url _ip
+    is_valid_ipv4 "$_src_ip" || return 1
+    for _url in $IPV4_PROBE_URLS; do
+        _ip=$(curl -s4 --interface "$_src_ip" --connect-timeout 3 --max-time 5 "$_url" 2>/dev/null | extract_probe_ip)
+        if is_valid_ipv4 "$_ip"; then
+            printf '%s' "$_ip"
+            return 0
+        fi
+    done
+    return 1
 }
 
 detect_network() {
@@ -2084,10 +2138,133 @@ CFG
     install_config_file "$_tmp"
 }
 
+# 单机双 IP：同机监听优化入口 IP（如 CN2），业务出站与 REALITY 握手均按源 IPv4（inet4_bind_address）
+# 绑定到住宅/ISP 出口 IP，直接命中系统基于源地址的策略路由，不依赖网卡名也不修改 ip rule / ip route。
+write_dualip_config() {
+    local _tmp _node_tag _node_inbound _dns_aaaa_rule="" _resolve_strategy="ipv4_only"
+    if [ "${EXIT_HAS_IPV6:-0}" = "1" ]; then
+        _resolve_strategy="prefer_ipv4"
+    fi
+    case "${NODE_PROTO:-vless}" in
+        anytls)
+            _node_tag="anytls-in"
+            _node_inbound=$(cat <<CFG
+    {
+      "type": "anytls",
+      "tag": "anytls-in",
+      "listen": "${LISTEN_HOST}",
+      "listen_port": ${LISTEN_PORT},
+      "users": [
+        { "name": "default", "password": "${ANYTLS_PASSWORD}" }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "${SERVER_NAME}",
+        "certificate_path": "${LANDING_CERT}",
+        "key_path": "${LANDING_KEY}"
+      }
+    },
+CFG
+)
+            ;;
+        *)
+            _node_tag="vless-in"
+            _node_inbound=$(cat <<CFG
+    {
+      "type": "vless",
+      "tag": "vless-in",
+      "listen": "${LISTEN_HOST}",
+      "listen_port": ${LISTEN_PORT},
+      "users": [
+        {
+          "name": "default",
+          "uuid": "${UUID}",
+          "flow": "xtls-rprx-vision"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "${SERVER_NAME}",
+        "reality": {
+          "enabled": true,
+          "handshake": {
+            "server": "${SERVER_NAME}",
+            "server_port": ${HANDSHAKE_PORT},
+            "inet4_bind_address": "${EGRESS_IP}",
+            "domain_resolver": {
+              "server": "local",
+              "strategy": "ipv4_only"
+            }
+          },
+          "private_key": "${REALITY_PRIVATE_KEY}",
+          "short_id": ["${SHORT_ID}"],
+          "max_time_difference": "1m"
+        }
+      }
+    },
+CFG
+)
+            ;;
+    esac
+    if [ "${EXIT_HAS_IPV6:-0}" != "1" ]; then
+        _dns_aaaa_rule=$(printf '\n      { "inbound": ["%s"], "query_type": ["AAAA"], "action": "predefined" }\n    ' "$_node_tag")
+    fi
+    mkdir -p "$LANDING_DIR" || return 1
+    _tmp=$(mktemp "${LANDING_DIR}/landing.json.new.XXXXXX" 2>/dev/null) || return 1
+    if ! cat > "$_tmp" <<CFG
+{
+  "log": { "level": "warn", "timestamp": true },
+  "dns": {
+    "servers": [
+      { "type": "local", "tag": "local" }
+    ],
+    "rules": [${_dns_aaaa_rule}],
+    "final": "local"
+  },
+  "inbounds": [
+${_node_inbound}
+    {
+      "type": "mixed",
+      "tag": "probe-in",
+      "listen": "127.0.0.1",
+      "listen_port": ${PROBE_PORT},
+      "users": [
+        { "username": "${PROBE_USER}", "password": "${PROBE_PASS}" }
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "egress-out",
+      "inet4_bind_address": "${EGRESS_IP}"
+    },
+    { "type": "direct", "tag": "direct" }
+  ],
+  "route": {
+    "rules": [
+      { "inbound": ["${_node_tag}"], "port": 53, "action": "hijack-dns" },
+      { "inbound": ["${_node_tag}", "probe-in"], "action": "resolve", "server": "local", "strategy": "${_resolve_strategy}" },
+      { "ip_is_private": true, "action": "reject" },
+      { "inbound": ["${_node_tag}", "probe-in"], "action": "route", "outbound": "egress-out" }
+    ],
+    "final": "direct",
+    "default_domain_resolver": { "server": "local", "strategy": "${_resolve_strategy}" }
+  }
+}
+CFG
+    then
+        rm -f "$_tmp"
+        return 1
+    fi
+    install_config_file "$_tmp"
+}
+
 write_config() {
     case "$ROLE" in
         relay) write_relay_config ;;
         exit) write_exit_config ;;
+        dualip) write_dualip_config ;;
         *) return 1 ;;
     esac
 }
@@ -2125,6 +2302,8 @@ RELAY_HOST=${RELAY_HOST}
 EXIT_HOST=${EXIT_HOST}
 EXIT_IPV4=${EXIT_IPV4}
 EXIT_HAS_IPV6=${EXIT_HAS_IPV6}
+INGRESS_IP=${INGRESS_IP}
+EGRESS_IP=${EGRESS_IP}
 SSH_PORT=${SSH_PORT}
 SSH_USER=${SSH_USER}
 PROBE_PORT=${PROBE_PORT}
@@ -2153,7 +2332,7 @@ reset_config_vars() {
     WG_PRIVATE_KEY=""; WG_PUBLIC_KEY=""; WG_PEER_PUBLIC_KEY=""; WG_PSK=""; WG_PORT=""
     TUNNEL_TYPE="wireguard"; TUNNEL_PASSWORD=""; TUNNEL_SERVER_NAME="landing-tunnel.local"
     WG_MODE="forward"; RELAY_HOST=""
-    EXIT_HOST=""; EXIT_IPV4=""; EXIT_HAS_IPV6=0; SSH_PORT="22"; SSH_USER="root"
+    EXIT_HOST=""; EXIT_IPV4=""; EXIT_HAS_IPV6=0; INGRESS_IP=""; EGRESS_IP=""; SSH_PORT="22"; SSH_USER="root"
     PROBE_PORT=""; PROBE_USER=""; PROBE_PASS=""; AUTO_UPDATE=0; MANAGED_SING_BOX=0; CONFIG_SCHEMA=0
 }
 
@@ -2197,6 +2376,8 @@ load_meta_file() {
             EXIT_HOST) EXIT_HOST="$_value" ;;
             EXIT_IPV4) EXIT_IPV4="$_value" ;;
             EXIT_HAS_IPV6) EXIT_HAS_IPV6="$_value" ;;
+            INGRESS_IP) INGRESS_IP="$_value" ;;
+            EGRESS_IP) EGRESS_IP="$_value" ;;
             SSH_PORT) SSH_PORT="$_value" ;;
             SSH_USER) SSH_USER="$_value" ;;
             PROBE_PORT) PROBE_PORT="$_value" ;;
@@ -2280,6 +2461,39 @@ validate_relay_meta() {
     validate_wg_meta
 }
 
+validate_dualip_meta() {
+    validate_port "$LISTEN_PORT" || return 1
+    validate_port "$EXT_PORT" || return 1
+    case "${NODE_PROTO:-}" in
+        ""|vless)
+            NODE_PROTO="vless"
+            validate_uuid "$UUID" || return 1
+            validate_reality_key "$REALITY_PRIVATE_KEY" || return 1
+            validate_reality_key "$REALITY_PUBLIC_KEY" || return 1
+            validate_short_id "$SHORT_ID" || return 1
+            validate_port "$HANDSHAKE_PORT" || return 1
+            ;;
+        anytls) validate_anytls_password "$ANYTLS_PASSWORD" || return 1 ;;
+        *) return 1 ;;
+    esac
+    validate_server_name "$SERVER_NAME" || return 1
+    case "$NAT_MODE" in 0|1) ;; *) return 1 ;; esac
+    case "$BIND_FAMILY" in v4|v6) ;; *) return 1 ;; esac
+    case "$LISTEN_HOST" in
+        0.0.0.0|::) ;;
+        *) is_valid_ipv4 "$LISTEN_HOST" || return 1 ;;
+    esac
+    is_valid_ipv4 "$INGRESS_IP" || return 1
+    is_valid_ipv4 "$EGRESS_IP" || return 1
+    [ "$INGRESS_IP" != "$EGRESS_IP" ] || return 1
+    [ -z "$EXIT_IPV4" ] || is_valid_ipv4 "$EXIT_IPV4" || return 1
+    case "$EXIT_HAS_IPV6" in 0|1) ;; *) return 1 ;; esac
+    validate_port "$PROBE_PORT" || return 1
+    validate_probe_secret "$PROBE_USER" || return 1
+    validate_probe_secret "$PROBE_PASS" || return 1
+    return 0
+}
+
 read_config() {
     [ -f "$LANDING_CONFIG" ] && [ -f "$LANDING_META/config.env" ] || return 1
     reset_config_vars
@@ -2290,10 +2504,15 @@ read_config() {
     case "$ROLE" in
         relay) validate_relay_meta || return 1 ;;
         exit) validate_wg_meta || return 1 ;;
+        dualip) validate_dualip_meta || return 1 ;;
         *) return 1 ;;
     esac
     [ -z "${PUBLIC_IP:-}"   ] && PUBLIC_IP=$(cat "$LANDING_META/public_ip"   2>/dev/null || true)
     [ -z "${PUBLIC_IPV6:-}" ] && PUBLIC_IPV6=$(cat "$LANDING_META/public_ipv6" 2>/dev/null || true)
+    if [ "$ROLE" = "dualip" ]; then
+        [ -n "$PUBLIC_IP" ] || PUBLIC_IP="$INGRESS_IP"
+        [ -n "$EXIT_IPV4" ] || EXIT_IPV4="$EGRESS_IP"
+    fi
     return 0
 }
 
@@ -2620,6 +2839,10 @@ service_is_healthy() {
                 udp_port_is_listening "$WG_PORT"
             fi
             ;;
+        dualip)
+            validate_port "${LISTEN_PORT:-}" || return 1
+            tcp_port_is_listening "$LISTEN_PORT"
+            ;;
         *)
             validate_port "${LISTEN_PORT:-}" || return 1
             tcp_port_is_listening "$LISTEN_PORT" || return 1
@@ -2783,6 +3006,57 @@ EOF
         echo -e "${YELLOW}! 出口 IP ${_ip} 与落地机自测 ${EXIT_IPV4} 不一致（落地机可能有多个出口），请留意${PLAIN}"
     fi
     echo -e "${GREEN}✓ 隧道出口验证通过，当前出口 IPv4: ${_ip}${PLAIN}"
+    return 0
+}
+
+# 单机双 IP 出口验证：经本机 probe-in → egress-out 实测外网出口 IP 与域名解析，
+# 严格断言出口不能回落到入口 IP（如 CN2），防止“以为走家宽，实际走 CN2 出口”。
+verify_dualip_egress() {
+    local _attempts="${1:-5}" _i=0 _ip="" _dns_ip="" _url
+    local -a _urls
+    read -r -a _urls <<EOF
+$TUNNEL_IP_PROBE_URLS $TUNNEL_DNS_PROBE_URLS
+EOF
+    LAST_EGRESS_IP=""
+    [ "${#_urls[@]}" -gt 0 ] || return 1
+    while [ "$_i" -lt "$_attempts" ]; do
+        _url="${_urls[$((_i % ${#_urls[@]}))]}"
+        _ip=$(probe_via_tunnel "$_url" || true)
+        if is_valid_ipv4 "$_ip"; then
+            case " $TUNNEL_DNS_PROBE_URLS " in
+                *" $_url "*) _dns_ip="$_ip" ;;
+            esac
+            break
+        fi
+        _ip=""
+        _i=$((_i + 1))
+        [ "$_i" -lt "$_attempts" ] && sleep 2
+    done
+    if [ -z "$_ip" ]; then
+        echo -e "${RED}✗ 经指定出口 IP (${EGRESS_IP:-未知}) 访问外网失败，请检查系统策略路由或防火墙${PLAIN}"
+        return 1
+    fi
+    if [ -n "${INGRESS_IP:-}" ] && [ "$_ip" = "$INGRESS_IP" ]; then
+        echo -e "${RED}✗ 实测出口仍是入口 IP (${_ip})，流量未从目标出口 IP (${EGRESS_IP}) 发出！${PLAIN}"
+        echo -e "${YELLOW}  请检查系统 ip rule / 策略路由是否把源 IP ${EGRESS_IP} 正确路由到目标网关${PLAIN}"
+        return 1
+    fi
+    if [ -z "$_dns_ip" ]; then
+        for _url in $TUNNEL_DNS_PROBE_URLS; do
+            _dns_ip=$(probe_via_tunnel "$_url" || true)
+            is_valid_ipv4 "$_dns_ip" && break
+            _dns_ip=""
+        done
+    fi
+    if [ -z "$_dns_ip" ]; then
+        echo -e "${RED}✗ 出口连通但域名解析失败，请检查本机系统 DNS${PLAIN}"
+        return 1
+    fi
+    LAST_EGRESS_IP="$_ip"
+    if [ -n "${EGRESS_IP:-}" ] && [ "$_ip" != "$EGRESS_IP" ]; then
+        echo -e "${YELLOW}! 实测出口 IP (${_ip}) 与绑定源 IP (${EGRESS_IP}) 不同（上游可能存在 NAT），但已确认未走入口 IP (${INGRESS_IP})${PLAIN}"
+    fi
+    echo -e "${GREEN}✓ 单机双 IP 出口验证通过：入口 ${INGRESS_IP} → 出口 ${_ip}${PLAIN}"
     return 0
 }
 
@@ -3758,19 +4032,259 @@ deploy_fail() {
 
 print_deploy_intro() {
     echo -e "${SKYBLUE}===============================================${PLAIN}"
-    echo -e "${GREEN}  一键部署：线路机 + 落地机（家宽机）${PLAIN}"
+    echo -e "${GREEN}  一键部署：家宽 / 落地中转（双机隧道 / 单机双 IP）${PLAIN}"
     echo -e "${SKYBLUE}===============================================${PLAIN}"
-    echo -e "  客户端 ──AnyTLS / VLESS──▶ ${BOLD}本机（线路机）${PLAIN} ══隧道══▶ ${BOLD}落地机${PLAIN} ──▶ 互联网"
-    echo -e "  ${DIM}只需在本机操作：脚本会 SSH 登录落地机自动部署，并验证出口 IP。${PLAIN}"
-    echo -e "  ${DIM}只有本节点的流量从落地机出网；本机 SSH、系统更新和其他协议保持直连。${PLAIN}"
-    echo -e "  ${DIM}两端均不修改系统路由、不开启 ip_forward，失败会自动回滚。${PLAIN}"
+    echo -e "  双机模式：客户端 ──AnyTLS / VLESS──▶ ${BOLD}本机（线路机）${PLAIN} ══隧道══▶ ${BOLD}落地机${PLAIN} ──▶ 互联网"
+    echo -e "  单机双IP：客户端 ──▶ ${BOLD}优化入口 IP（如 CN2）${PLAIN} ──源地址绑定──▶ ${BOLD}住宅/ISP 出口 IP${PLAIN} ──▶ 互联网"
+    echo -e "  ${DIM}双机模式只需在线路机操作：脚本会 SSH 登录落地机自动部署，并验证出口 IP。${PLAIN}"
+    echo -e "  ${DIM}单机双IP模式免隧道、免 SSH，不修改系统路由与 ip rule，失败会自动回滚。${PLAIN}"
     echo -e "  ${DIM}隧道传输：WireGuard（UDP，推荐）或 TCP（禁 UDP 时用；落地机需放行 TCP）。${PLAIN}"
     echo -e "  ${DIM}WireGuard 连接方式：1 落地机主动连接（推荐）/ 2 本机连接落地机。${PLAIN}"
     echo -e "${SKYBLUE}-----------------------------------------------${PLAIN}"
 }
 
+choose_deploy_mode() {
+    local _ip_count _default_mode=1 _input _role
+    _ip_count=$(count_local_public_ipv4s)
+    _role=$(installed_role 2>/dev/null || true)
+    if [ "$_role" = "dualip" ] || [ "${_ip_count:-0}" -ge 2 ]; then
+        _default_mode=2
+    fi
+    echo -e "\n${SKYBLUE}--- 部署架构 ---${PLAIN}"
+    echo -e "  [1] 双机中转（线路机 + 落地机，WireGuard / TCP 隧道）"
+    if [ "${_ip_count:-0}" -ge 2 ]; then
+        echo -e "  [2] 单机双 IP（推荐：检测到本机有 ${_ip_count} 个公网 IPv4，CN2 入口 + 住宅/ISP 出口，免隧道）"
+    else
+        echo -e "  [2] 单机双 IP（同机优化入口 IP + 住宅/ISP 出口 IP，免隧道）"
+    fi
+    while true; do
+        read -r -p "部署架构 [默认 ${_default_mode}]: " _input
+        case "${_input:-$_default_mode}" in
+            1) DEPLOY_MODE="relay"; return 0 ;;
+            2) DEPLOY_MODE="dualip"; return 0 ;;
+            *) echo -e "${RED}请输入 1 或 2${PLAIN}" ;;
+        esac
+    done
+}
+
+# 单机双 IP：枚举本机公网 IPv4，交互选择入口 IP（如 CN2）与出口 IP（如住宅/ISP）。
+# 同网卡多 IP 场景下不依赖网卡名，直接按源 IPv4 绑定命中系统策略路由。
+prompt_dualip_addresses() {
+    local -a _ips=() _ifaces=()
+    local _ip _iface _i=0 _def_in="" _def_out="" _input _sel _probed=""
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        _ips+=("$_ip")
+        _ifaces+=("$_iface")
+    done <<EOF
+$(list_local_public_ipv4s)
+EOF
+
+    echo -e "\n${SKYBLUE}--- 单机双 IP 选择（入口 IP → 出口 IP）---${PLAIN}"
+    echo -e "${DIM}说明：入口 IP 填进客户端分享链接（如 CN2 副 IP）；出口 IP 用于绑定出站源地址（如住宅/ISP 主 IP）。${PLAIN}"
+    echo -e "${DIM}不修改系统 ip rule / ip route；同网卡双 IP 下按源 IP 绑定会自动命中系统策略路由。${PLAIN}"
+    if [ "${#_ips[@]}" -gt 0 ]; then
+        echo -e "  检测到本机公网 IPv4："
+        while [ "$_i" -lt "${#_ips[@]}" ]; do
+            local _mark=""
+            if [ -n "${DEFAULT_EGRESS_IPV4:-}" ] && [ "${_ips[$_i]}" = "$DEFAULT_EGRESS_IPV4" ]; then
+                _mark=" ${GREEN}[当前默认出口]${PLAIN}"
+                [ -z "$_def_out" ] && _def_out=$((_i + 1))
+            elif [ -z "$_def_in" ]; then
+                _def_in=$((_i + 1))
+            fi
+            echo -e "    $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_mark}"
+            _i=$((_i + 1))
+        done
+    else
+        echo -e "  ${YELLOW}未从本机网卡枚举到多个公网 IPv4（如为 NAT 弹性公网 IP，可直接输入 IPv4）${PLAIN}"
+    fi
+    if [ "${#_ips[@]}" -ge 2 ]; then
+        [ -n "$_def_out" ] || _def_out=1
+        if [ -z "$_def_in" ] || [ "$_def_in" = "$_def_out" ]; then
+            [ "$_def_out" = "1" ] && _def_in=2 || _def_in=1
+        fi
+    fi
+
+    # 1. 选择入口 IP（客户端连接）
+    while true; do
+        if [ -n "${INGRESS_IP:-}" ] && is_valid_ipv4 "$INGRESS_IP"; then
+            read -r -p "入口 IP（客户端连接，如 CN2）[当前 ${INGRESS_IP}，可填编号或 IPv4]: " _input
+            [ -z "$_input" ] && _input="$INGRESS_IP"
+        elif [ -n "$_def_in" ]; then
+            read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号或 IPv4]: " _input
+            [ -z "$_input" ] && _input="$_def_in"
+        else
+            read -r -p "入口 IP（客户端连接，如 CN2，输入 IPv4）: " _input
+        fi
+        _input=$(trim_string "$_input")
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if is_valid_ipv4 "$_sel"; then
+            INGRESS_IP="$_sel"
+            break
+        fi
+        echo -e "${RED}入口 IP 无效，请输入列表编号或合法 IPv4${PLAIN}"
+    done
+
+    # 2. 选择出口 IP（出站源地址绑定，必须为本机网卡已有 IPv4）
+    while true; do
+        if [ -n "${EGRESS_IP:-}" ] && is_valid_ipv4 "$EGRESS_IP" && [ "$EGRESS_IP" != "$INGRESS_IP" ]; then
+            read -r -p "出口 IP（访问网站，如住宅/ISP）[当前 ${EGRESS_IP}，可填编号或 IPv4]: " _input
+            [ -z "$_input" ] && _input="$EGRESS_IP"
+        elif [ -n "$_def_out" ] && [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
+            read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号或 IPv4]: " _input
+            [ -z "$_input" ] && _input="$_def_out"
+        else
+            read -r -p "出口 IP（访问网站，如住宅/ISP，输入本机 IPv4）: " _input
+        fi
+        _input=$(trim_string "$_input")
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if ! is_valid_ipv4 "$_sel"; then
+            echo -e "${RED}出口 IP 无效，请输入列表编号或合法 IPv4${PLAIN}"
+            continue
+        fi
+        if [ "$_sel" = "$INGRESS_IP" ]; then
+            echo -e "${RED}出口 IP 不能与入口 IP (${INGRESS_IP}) 相同${PLAIN}"
+            continue
+        fi
+        if ! is_local_ipv4 "$_sel"; then
+            echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法通过 inet4_bind_address 绑定出站源地址${PLAIN}"
+            continue
+        fi
+        EGRESS_IP="$_sel"
+        break
+    done
+
+    if is_local_ipv4 "$INGRESS_IP"; then
+        LISTEN_HOST="$INGRESS_IP"
+        NAT_MODE=0
+    else
+        LISTEN_HOST="0.0.0.0"
+        NAT_MODE=1
+        echo -e "${YELLOW}提示：入口 IP (${INGRESS_IP}) 不在本机网卡上，入站将监听 0.0.0.0，分享链接仍写入 ${INGRESS_IP}${PLAIN}"
+    fi
+    PUBLIC_IP="$INGRESS_IP"
+    PUBLIC_IPV6=""
+    EXIT_IPV4="$EGRESS_IP"
+    EXIT_HAS_IPV6=0
+    BIND_FAMILY="v4"
+
+    echo -e "${YELLOW}正在预检出口 IP (${EGRESS_IP}) 外网连通性...${PLAIN}"
+    _probed=$(probe_ipv4_via_source "$EGRESS_IP" 2>/dev/null || true)
+    if is_valid_ipv4 "$_probed"; then
+        if [ "$_probed" = "$INGRESS_IP" ]; then
+            echo -e "${RED}! 警告：绑定源 IP ${EGRESS_IP} 探测到的公网出口仍是入口 IP (${_probed})，请检查系统策略路由${PLAIN}"
+        else
+            echo -e "${GREEN}✓ 出口 IP 预检通过：源 ${EGRESS_IP} → 实际出口 ${_probed}${PLAIN}"
+        fi
+    else
+        echo -e "${YELLOW}! 出口 IP 预检未获得响应（探测站可能受限），部署后仍将通过本机代理闭环验证${PLAIN}"
+    fi
+    return 0
+}
+
+deploy_dualip() {
+    local _role="$1" _reuse=0 _answer
+    if [ "$_role" = "dualip" ] && read_config >/dev/null 2>&1; then
+        echo -e "${YELLOW}检测到已有单机双 IP 节点。${PLAIN}"
+        read -r -p "保留现有节点参数（客户端无需更新链接）？[Y/n]: " _answer
+        case "$_answer" in
+            [nN]*) _reuse=0 ;;
+            *) _reuse=1 ;;
+        esac
+    else
+        reset_config_vars
+    fi
+    detect_network
+    if [ "$HAS_IPV4" = "0" ] && [ "$(count_local_public_ipv4s)" -eq 0 ]; then
+        echo -e "${RED}本机未检测到可用 IPv4，无法部署单机双 IP 模式${PLAIN}"
+        read -r -p "按回车键返回主菜单..." _
+        return 1
+    fi
+
+    prompt_dualip_addresses || return 1
+    if [ "$_reuse" = "1" ]; then
+        echo -e "${DIM}节点协议: $(relay_protocol_label)（沿用现有）${PLAIN}"
+    else
+        choose_relay_protocol
+    fi
+    prompt_relay_auto_update
+
+    backup_current_install || {
+        echo -e "${RED}无法创建安装备份，已取消操作${PLAIN}"
+        read -r -p "按回车键返回主菜单..." _
+        return 1
+    }
+    LANDING_REMOTE_COMMITTABLE=0
+    ensure_singbox_bin || { deploy_fail "sing-box 安装失败"; return 1; }
+    ROLE="dualip"
+    WG_PRIVATE_KEY=""; WG_PUBLIC_KEY=""; WG_PEER_PUBLIC_KEY=""; WG_PSK=""; WG_PORT=""
+    TUNNEL_TYPE="wireguard"; TUNNEL_PASSWORD=""; TUNNEL_SERVER_NAME="landing-tunnel.local"
+    WG_MODE="forward"; RELAY_HOST=""; EXIT_HOST=""
+    if [ "$_reuse" = "0" ]; then
+        configure_relay_node || { deploy_fail "节点参数配置失败"; return 1; }
+    elif [ "$NODE_PROTO" = "anytls" ]; then
+        generate_landing_certificate || { deploy_fail "生成 TLS 证书失败"; return 1; }
+    fi
+    prepare_probe_inbound || { deploy_fail "无法生成本机探测入口参数"; return 1; }
+
+    echo -e "${YELLOW}正在写入单机双 IP 配置（入口 ${INGRESS_IP} → 出口 ${EGRESS_IP}）...${PLAIN}"
+    if ! write_config || ! write_meta || ! write_wrapper; then
+        deploy_fail "配置写入失败"
+        return 1
+    fi
+    if ! check_config; then
+        deploy_fail "sing-box 配置校验失败"
+        return 1
+    fi
+    if ! write_service_files || ! service_enable; then
+        deploy_fail "服务注册失败"
+        return 1
+    fi
+    if ! open_ports "$LISTEN_PORT" tcp; then
+        deploy_fail "防火墙放行失败"
+        return 1
+    fi
+    if service_is_active; then
+        service_restart || { deploy_fail "服务重启失败"; return 1; }
+    else
+        service_start || { deploy_fail "服务启动失败"; return 1; }
+    fi
+    if ! wait_for_health; then
+        service_logs
+        deploy_fail "服务未能正常监听 TCP ${LISTEN_HOST}:${LISTEN_PORT}"
+        return 1
+    fi
+    echo -e "${YELLOW}正在验证单机双 IP 出口（确保从 ${EGRESS_IP} 出网且不串流到 ${INGRESS_IP}）...${PLAIN}"
+    if ! verify_dualip_egress 5; then
+        deploy_fail "单机双 IP 出口验证失败"
+        return 1
+    fi
+    EXIT_IPV4="${LAST_EGRESS_IP:-$EGRESS_IP}"
+    write_meta >/dev/null 2>&1 || true
+
+    close_replaced_install_port
+    discard_install_backup
+    [ "$NODE_PROTO" = "anytls" ] || rm -rf "$LANDING_CERT_DIR"
+    rm -rf "$LANDING_TUNNEL_CERT_DIR"
+    remove_exit_watchdog
+    apply_relay_auto_update
+    echo -e "${GREEN}✓ 单机双 IP 部署完成：入口 ${INGRESS_IP}:${EXT_PORT} → 出口 ${EXIT_IPV4}${PLAIN}"
+    echo -e "${DIM}提示：若商家面板 / 安全组默认拦截入站，请放行 TCP ${EXT_PORT}（入口 ${INGRESS_IP}）。${PLAIN}"
+    show_config
+}
+
 deploy_landing() {
     local _role _reuse=0 _answer _params="" _remote_ok=0 _port_warn=0
+    local DEPLOY_MODE="relay"
     clear_screen
     print_deploy_intro
     _role=$(installed_role 2>/dev/null || true)
@@ -3780,6 +4294,11 @@ deploy_landing() {
         return 1
     fi
     install_dependencies || { read -r -p "按回车键返回主菜单..." _; return 1; }
+    choose_deploy_mode
+    if [ "$DEPLOY_MODE" = "dualip" ]; then
+        deploy_dualip "$_role"
+        return $?
+    fi
     ensure_ssh_client || { read -r -p "按回车键返回主菜单..." _; return 1; }
 
     if [ "$_role" = "relay" ] && read_config >/dev/null 2>&1; then
@@ -3913,6 +4432,11 @@ deploy_landing() {
 # 家宽换 IP 或改用 DDNS 域名后，只需修改线路机里的落地机地址，无需 SSH。
 update_exit_address() {
     local _input _old_host _was_active=0
+    if [ "$(installed_role 2>/dev/null)" = "dualip" ]; then
+        echo -e "${YELLOW}当前为单机双 IP 模式；如需更换入口 / 出口 IP，请执行「一键部署」（可保留现有节点参数）。${PLAIN}"
+        sleep 2
+        return 0
+    fi
     if [ "$(installed_role 2>/dev/null)" != "relay" ] || ! read_config >/dev/null 2>&1; then
         echo -e "${RED}本机不是已部署的线路机${PLAIN}"; sleep 2; return 1
     fi
@@ -4137,6 +4661,43 @@ show_config() {
         read -r -p "按回车键返回主菜单..." _
         return 0
     fi
+    if [ "$ROLE" = "dualip" ]; then
+        PUBLIC_IP="$INGRESS_IP"
+        PUBLIC_IPV6=""
+        _country=$(get_country_code "${EXIT_IPV4:-$EGRESS_IP}" "")
+        echo -e "\n${GREEN}家宽单机双 IP 节点（$(relay_protocol_label) | 同机入口 → 出口分离）${PLAIN}"
+        echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
+        echo -e "入口 IPv4 : ${YELLOW}${INGRESS_IP}${PLAIN}（客户端连接此地址，如 CN2 优化线路）"
+        echo -e "本机监听  : ${YELLOW}${LISTEN_HOST}:${LISTEN_PORT}${PLAIN}"
+        if [ "$NAT_MODE" = "1" ] && [ "$EXT_PORT" != "$LISTEN_PORT" ]; then
+            echo -e "对外端口  : ${YELLOW}${EXT_PORT}${PLAIN}  ${RED}← 客户端连接此端口${PLAIN}"
+        else
+            echo -e "节点端口  : ${YELLOW}${EXT_PORT}${PLAIN}"
+        fi
+        if [ "$NODE_PROTO" = "anytls" ]; then
+            echo -e "TLS SNI   : ${YELLOW}${SERVER_NAME}${PLAIN}（自签证书，链接带 insecure=1）"
+            _fp=$(landing_certificate_sha256 2>/dev/null || true)
+            [ -z "$_fp" ] || echo -e "证书 SHA256: ${YELLOW}${_fp}${PLAIN}"
+        else
+            echo -e "伪装 SNI  : ${YELLOW}${SERVER_NAME}:${HANDSHAKE_PORT}${PLAIN}"
+        fi
+        echo -e "绑定源 IP : ${YELLOW}${EGRESS_IP}${PLAIN}（inet4_bind_address，不依赖网卡名）"
+        echo -e "落地出口  : ${YELLOW}${EXIT_IPV4:-$EGRESS_IP}${PLAIN}（${_country} / $(get_country_name "$_country")）"
+        echo -e "${DIM}客户端连接入口 IP（${INGRESS_IP}），网站看到的是出口 IP（${EXIT_IPV4:-$EGRESS_IP}）。${PLAIN}"
+        if [ "$NODE_PROTO" = "anytls" ]; then
+            echo -e "${DIM}证书校验：Mihomo / Surfboard / Loon 配置已固定证书指纹；URI 带 insecure=1，v2rayN 需按下面的步骤固定证书。${PLAIN}"
+            if [ "$_mode" = "all" ]; then
+                print_v2rayn_certificate_guide 1 || true
+            else
+                print_v2rayn_certificate_guide 0 || true
+            fi
+        fi
+        echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
+        echo -e "${YELLOW}▼ IPv4 节点配置（入口 ${INGRESS_IP} → 出口 ${EXIT_IPV4:-$EGRESS_IP}）${PLAIN}"
+        show_node "$INGRESS_IP" "$EXT_PORT" "v4" "$_mode" "$_country"
+        read -r -p "按回车键返回主菜单..." _
+        return 0
+    fi
     if [ -z "$PUBLIC_IP" ] && [ -z "$PUBLIC_IPV6" ]; then
         PUBLIC_IP=$(get_native_public_ipv4 2>/dev/null || get_default_public_ipv4 2>/dev/null || true)
         PUBLIC_IPV6=$(get_default_public_ipv6 2>/dev/null || true)
@@ -4325,6 +4886,34 @@ diagnose_landing() {
         [ -n "$EXIT_IPV4" ] && echo -e "  ${GREEN}✓ 出口 IPv4: ${EXIT_IPV4}${PLAIN}" || echo -e "  ${RED}✗ 无法访问 IPv4 外网${PLAIN}"
         echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
         return 0
+    fi
+
+    if [ "$ROLE" = "dualip" ]; then
+        echo -e "  ${DIM}本机角色: 单机双 IP（$(relay_protocol_label)）| 入口 ${INGRESS_IP} → 出口 ${EGRESS_IP}${PLAIN}"
+        tcp_port_is_listening "$LISTEN_PORT" && echo -e "  ${GREEN}✓ TCP ${LISTEN_HOST}:${LISTEN_PORT} 正在监听${PLAIN}" || echo -e "  ${RED}✗ 未检测到 TCP ${LISTEN_PORT} 监听${PLAIN}"
+        if [ "$NODE_PROTO" = "anytls" ]; then
+            if landing_certificate_ok; then
+                echo -e "  ${GREEN}✓ AnyTLS 自签证书有效（SNI ${SERVER_NAME}）${PLAIN}"
+            else
+                echo -e "  ${RED}✗ AnyTLS 证书缺失、与私钥不匹配或即将过期：请重新部署（可保留现有节点参数）${PLAIN}"
+            fi
+            _core_ver=$(get_installed_version 2>/dev/null || true)
+            if [ -n "$_core_ver" ] && ! version_at_least "$_core_ver" "$ANYTLS_MIN_SING_BOX"; then
+                echo -e "  ${YELLOW}! sing-box ${_core_ver} 的 AnyTLS 有会话卡死问题（${ANYTLS_MIN_SING_BOX} 起修复）：请在菜单「升级 sing-box」升级${PLAIN}"
+            fi
+        else
+            if reality_target_usable_for_family "$SERVER_NAME" "$HANDSHAKE_PORT"; then
+                echo -e "  ${GREEN}✓ REALITY 握手目标 ${SERVER_NAME}:${HANDSHAKE_PORT} 可达${PLAIN}"
+            else
+                echo -e "  ${YELLOW}! REALITY 握手目标 ${SERVER_NAME}:${HANDSHAKE_PORT} 不可达，可重新部署并选择其他 SNI${PLAIN}"
+            fi
+        fi
+        if verify_dualip_egress 3; then
+            echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
+            return 0
+        fi
+        echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
+        return 1
     fi
 
     if [ "${TUNNEL_TYPE:-wireguard}" = "tcp" ]; then
@@ -4966,9 +5555,10 @@ main_menu() {
         local STATUS _ver_line _role _role_text
         _role=$(installed_role 2>/dev/null || true)
         case "$_role" in
-            relay) _role_text="${GREEN}线路机（中转端）${PLAIN}" ;;
-            exit)  _role_text="${GREEN}落地机（家宽 / 出口端）${PLAIN}" ;;
-            *)     _role_text="${DIM}未部署${PLAIN}" ;;
+            relay)  _role_text="${GREEN}线路机（中转端）${PLAIN}" ;;
+            exit)   _role_text="${GREEN}落地机（家宽 / 出口端）${PLAIN}" ;;
+            dualip) _role_text="${GREEN}单机双 IP（同机入口 + 出口分离）${PLAIN}" ;;
+            *)      _role_text="${DIM}未部署${PLAIN}" ;;
         esac
         if [ -f "$LANDING_CONFIG" ] && [ -x "$LANDING_BIN" ] && [ -x "$SING_BOX_BIN" ]; then
             service_is_active && STATUS="${GREEN}运行中${PLAIN}" || STATUS="${RED}已停止${PLAIN}"
@@ -4983,7 +5573,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.4.2${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.5.0${PLAIN}"
         echo -e "  ${DIM}线路机 + 落地机 / 家宽机（sing-box WireGuard）${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

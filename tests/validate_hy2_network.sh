@@ -446,4 +446,25 @@ while [ "$i" -lt 20 ]; do
     i=$((i + 1))
 done
 
+# ---------------------------------------------------------------------------
+# 双 IP 入出分离：Hysteria 2 监听入口 IP + outbounds.direct.bindIPv4 绑定出口源 IP
+# ---------------------------------------------------------------------------
+(
+EGRESS_IP=203.0.113.20; INGRESS_IP=198.51.100.30; PASSWORD=testpass; BW_UP=50; BW_DOWN=100; SNI=example.com; MASQUERADE_MODE=string
+write_hy2_config '198.51.100.30:24446'
+grep -q '^listen: 198.51.100.30:24446$' "$HY_CONFIG"
+grep -q '^      bindIPv4: 203.0.113.20$' "$HY_CONFIG"
+grep -q '^      mode: 4$' "$HY_CONFIG"
+ip() {
+    case "$*" in
+        '-4 addr show scope global')
+            printf '2: eth0:\n    inet 203.0.113.20/26 scope global eth0\n    inet 198.51.100.30/27 scope global eth0\n'
+            ;;
+        *) return 1 ;;
+    esac
+}
+list_local_public_ipv4s | grep -qx '203.0.113.20 eth0'
+list_local_public_ipv4s | grep -qx '198.51.100.30 eth0'
+)
+
 echo 'Hysteria 2 network validation passed.'

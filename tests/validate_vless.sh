@@ -933,4 +933,33 @@ curl() { printf 'upstream error'; }
 ! get_default_public_ipv6
 )
 
+# ---------------------------------------------------------------------------
+# 双 IP 入出分离（同网卡多公网 IPv4，入站绑入口 IP，直连与 REALITY 握手绑出口源 IP）
+# ---------------------------------------------------------------------------
+(
+VLESS_LIB_ONLY=1 . ./vless.sh
+_d=$(mktemp -d)
+trap 'rm -rf "$_d"' EXIT
+VLESS_DIR="$_d/sb"; VLESS_CONFIG="$VLESS_DIR/vless.json"; VLESS_META="$VLESS_DIR/meta"
+LISTEN_PORT=24444; EXT_PORT=24444; UUID="$TEST_UUID"
+REALITY_PRIVATE_KEY="$TEST_PRIVATE_KEY"; REALITY_PUBLIC_KEY="$TEST_PUBLIC_KEY"; SHORT_ID="$TEST_SHORT_ID"
+SERVER_NAME=www.apple.com; HANDSHAKE_PORT=443; NAT_MODE=0; BIND_FAMILY=v4; BIND_INTERFACE=eth0
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20; LISTEN_HOST=198.51.100.30; PUBLIC_IP=198.51.100.30; PUBLIC_IPV6=""
+MANAGED_SING_BOX=1
+write_config
+grep -q '"listen": "198.51.100.30"' "$VLESS_CONFIG"
+[ "$(grep -c '"inet4_bind_address": "203.0.113.20"' "$VLESS_CONFIG")" = "2" ]
+( ! grep -q '"bind_interface"' "$VLESS_CONFIG" )
+LISTEN_HOST=""; INGRESS_IP=""; EGRESS_IP=""; PUBLIC_IP=""
+read_config
+[ "$LISTEN_HOST" = "198.51.100.30" ]
+[ "$INGRESS_IP" = "198.51.100.30" ]
+[ "$EGRESS_IP" = "203.0.113.20" ]
+[ "$PUBLIC_IP" = "198.51.100.30" ]
+get_native_egress_interface() { printf 'eth0'; }
+ensure_outbound_bind rewrite
+[ "$(grep -c '"inet4_bind_address": "203.0.113.20"' "$VLESS_CONFIG")" = "2" ]
+( ! grep -q '"bind_interface"' "$VLESS_CONFIG" )
+)
+
 echo "VLESS behavior validation passed."

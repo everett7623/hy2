@@ -2,10 +2,10 @@
 #====================================================================================
 # 项目：Sing-box Multi-Protocol Tools — 一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.4.2
+# 版本：v2.5.0
 # GitHub  : https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-12-08
+# 更新日期: 2026-12-12
 #====================================================================================
 
 # ============================================================
@@ -492,8 +492,12 @@ get_status() {
     fi
 
     if [ -x "/usr/local/bin/landing-server" ] && [ -f "/etc/sing-box/landing.json" ]; then
-        local _role_label="线路机"
-        [ "$(awk -F= '$1 == "ROLE" { print $2; exit }' /etc/sing-box/landing-meta/config.env 2>/dev/null)" = "exit" ] && _role_label="落地机"
+        local _role_label="线路机" _landing_role=""
+        _landing_role=$(awk -F= '$1 == "ROLE" { print $2; exit }' /etc/sing-box/landing-meta/config.env 2>/dev/null)
+        case "$_landing_role" in
+            exit) _role_label="落地机" ;;
+            dualip) _role_label="单机双IP" ;;
+        esac
         service_active landing-server /var/run/landing-server.pid \
             && LANDING_STATUS="${GREEN}${GLYPH_DOT} 运行中${PLAIN}${DIM} ${_role_label}${PLAIN}" \
             || LANDING_STATUS="${YELLOW}${GLYPH_DOT} 已停止${PLAIN}${DIM} ${_role_label}${PLAIN}"
@@ -660,7 +664,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.4.2${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.5.0${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -1259,7 +1263,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.4.2" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.5.0" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 

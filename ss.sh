@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Shadowsocks-Rust Management Script
-# 版本：v2.4.2
+# 版本：v2.5.0
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-12-08
+# 更新日期: 2026-12-12
 #
 # 支持系统: 完美兼容 Debian, Ubuntu, CentOS, Rocky, Alma, Alpine, Arch 等
 # 支持环境: 标准 VPS / NAT 机器 / 极简系统环境 / GLIBC 免疫
@@ -86,6 +86,8 @@ UPGRADE_LOCK_MODE=""
 # --- 运行时变量 ---
 NAT_MODE=0
 IPV4_UNVERIFIED=0
+INGRESS_IP=""
+EGRESS_IP=""
 IPV6_ONLY=0
 HAS_IPV4=0
 HAS_IPV6=0
@@ -269,6 +271,127 @@ get_native_local_ipv4() {
     ip -4 addr show dev "$_iface" scope global 2>/dev/null | awk '
         /inet / { addr=$2; sub(/\/.*/, "", addr); print addr; exit }
     '
+}
+
+list_local_public_ipv4s() {
+    command -v ip >/dev/null 2>&1 || return 0
+    local _ip _iface _seen=""
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        is_valid_ipv4 "$_ip" || continue
+        is_private_ipv4 "$_ip" && continue
+        case " $_seen " in
+            *" $_ip "*) continue ;;
+        esac
+        _seen="${_seen} ${_ip}"
+        printf '%s %s\n' "$_ip" "$_iface"
+    done <<EOF
+$(ip -4 addr show scope global 2>/dev/null | awk '
+    /^[0-9]+:/ { iface=$2; sub(/:.*/, "", iface) }
+    /inet / && iface !~ /^(lo|wgcf|warp|tun|wg|tailscale|zt|docker|br-|veth|virbr|cni|flannel)/ {
+        addr=$2; sub(/\/.*/, "", addr);
+        print addr, iface
+    }
+')
+EOF
+}
+
+is_local_ipv4() {
+    local _target="$1"
+    is_valid_ipv4 "$_target" || return 1
+    command -v ip >/dev/null 2>&1 || return 1
+    ip -4 addr show 2>/dev/null | awk '
+        /inet / { addr=$2; sub(/\/.*/, "", addr); print addr }
+    ' | grep -qxF "$_target"
+}
+
+# 仅当本机检测到 >=2 个公网 IPv4 时询问是否启用双 IP 入出分离（单 IP 机器无任何额外提示）。
+prompt_dualip_split() {
+    local -a _ips=() _ifaces=()
+    local _ip _iface _i=0 _def_in="" _def_out="" _ans _input _sel
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        _ips+=("$_ip")
+        _ifaces+=("$_iface")
+    done <<EOF
+$(list_local_public_ipv4s)
+EOF
+    [ "${#_ips[@]}" -ge 2 ] || return 0
+
+    echo -e "\n${SKYBLUE}--- 检测到多公网 IPv4（支持双 IP 入出分离）---${PLAIN}"
+    while [ "$_i" -lt "${#_ips[@]}" ]; do
+        local _mark=""
+        if [ -n "${DEFAULT_EGRESS_IPV4:-}" ] && [ "${_ips[$_i]}" = "$DEFAULT_EGRESS_IPV4" ]; then
+            _mark=" ${GREEN}[当前默认出口]${PLAIN}"
+            [ -z "$_def_out" ] && _def_out=$((_i + 1))
+        elif [ -z "$_def_in" ]; then
+            _def_in=$((_i + 1))
+        fi
+        echo -e "  $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_mark}"
+        _i=$((_i + 1))
+    done
+    [ -n "$_def_out" ] || _def_out=1
+    if [ -z "$_def_in" ] || [ "$_def_in" = "$_def_out" ]; then
+        [ "$_def_out" = "1" ] && _def_in=2 || _def_in=1
+    fi
+
+    read -r -p "是否启用「双 IP 入出分离」（如 CN2 入口 + 住宅/ISP 出口）？[y/N]: " _ans
+    case "$_ans" in
+        [yY]*) ;;
+        *) return 0 ;;
+    esac
+
+    while true; do
+        read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号或 IPv4]: " _input
+        [ -z "$_input" ] && _input="$_def_in"
+        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if is_valid_ipv4 "$_sel"; then
+            INGRESS_IP="$_sel"
+            break
+        fi
+        echo -e "${RED}入口 IP 无效，请输入编号或合法 IPv4${PLAIN}"
+    done
+
+    while true; do
+        if [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
+            read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号或 IPv4]: " _input
+            [ -z "$_input" ] && _input="$_def_out"
+        else
+            read -r -p "出口 IP（访问网站，如住宅/ISP，可填编号或本机 IPv4）: " _input
+        fi
+        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if ! is_valid_ipv4 "$_sel" || [ "$_sel" = "$INGRESS_IP" ]; then
+            echo -e "${RED}出口 IP 无效或与入口 IP 相同${PLAIN}"
+            continue
+        fi
+        if ! is_local_ipv4 "$_sel"; then
+            echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法绑定源地址${PLAIN}"
+            continue
+        fi
+        EGRESS_IP="$_sel"
+        break
+    done
+
+    if is_local_ipv4 "$INGRESS_IP"; then
+        NAT_MODE=0
+    else
+        NAT_MODE=1
+    fi
+    PUBLIC_IP="$INGRESS_IP"
+    PUBLIC_IPV6=""
+    IPV6_ONLY=0
+    echo -e "${GREEN}✓ 已启用双 IP 入出分离：入口 ${INGRESS_IP} → 出口源 IP ${EGRESS_IP}${PLAIN}"
+    return 0
 }
 
 detect_network() {
@@ -947,7 +1070,9 @@ download_ss() {
 install_ss() {
     local _default_port
     install_dependencies || return
+    INGRESS_IP=""; EGRESS_IP=""
     detect_network || return
+    prompt_dualip_split || return
     get_latest_version || return
     backup_current_install || { echo -e "${RED}无法创建重装备份，已取消安装${PLAIN}"; return; }
     download_ss || { restore_current_install; return; }
@@ -1034,8 +1159,16 @@ _select_cipher() {
 
 # 写入 config.json
 _write_config() {
-    local LISTEN_ADDR="0.0.0.0" _config_dir _tmp_config
-    [ "$HAS_IPV6" = "1" ] && LISTEN_ADDR="::"
+    local LISTEN_ADDR="0.0.0.0" _config_dir _tmp_config _egress_line=""
+    if [ -n "${INGRESS_IP:-}" ] && is_local_ipv4 "$INGRESS_IP"; then
+        LISTEN_ADDR="$INGRESS_IP"
+    elif [ "$HAS_IPV6" = "1" ] && [ -z "${INGRESS_IP:-}" ]; then
+        LISTEN_ADDR="::"
+    fi
+    if [ -n "${EGRESS_IP:-}" ]; then
+        _egress_line="
+    \"outbound_bind_addr\": \"${EGRESS_IP}\","
+    fi
 
     _config_dir=$(dirname "$SS_CONFIG")
     _tmp_config=$(mktemp "${_config_dir}/config.json.XXXXXX" 2>/dev/null) || return 1
@@ -1045,7 +1178,7 @@ _write_config() {
     "server_port": $LISTEN_PORT,
     "password": "$PASSWORD",
     "method": "$METHOD",
-    "mode": "tcp_and_udp",
+    "mode": "tcp_and_udp",${_egress_line}
     "timeout": 300
 }
 EOF
@@ -1065,7 +1198,17 @@ _save_meta() {
     echo "$PASSWORD"    > "$SS_META/password"
     echo "$METHOD"      > "$SS_META/method"
     [ -n "$PUBLIC_IP"   ] && echo "$PUBLIC_IP"   > "$SS_META/public_ip"
-    [ -n "$PUBLIC_IPV6" ] && echo "$PUBLIC_IPV6" > "$SS_META/public_ipv6"
+    if [ -n "$PUBLIC_IPV6" ]; then
+        echo "$PUBLIC_IPV6" > "$SS_META/public_ipv6"
+    else
+        rm -f "$SS_META/public_ipv6"
+    fi
+    if [ -n "${INGRESS_IP:-}" ] && [ -n "${EGRESS_IP:-}" ]; then
+        echo "$INGRESS_IP" > "$SS_META/ingress_ip"
+        echo "$EGRESS_IP"  > "$SS_META/egress_ip"
+    else
+        rm -f "$SS_META/ingress_ip" "$SS_META/egress_ip"
+    fi
 }
 
 # ============================================================
@@ -1458,6 +1601,8 @@ export_quantumultx_ss() {
 read_config_vars() {
     [ ! -f "$SS_CONFIG" ] && return 1
 
+    INGRESS_IP=""
+    EGRESS_IP=""
     if [ -d "$SS_META" ]; then
         NAT_MODE=$(cat "$SS_META/nat_mode"       2>/dev/null); NAT_MODE=${NAT_MODE:-0}
         EXT_PORT=$(cat "$SS_META/ext_port"       2>/dev/null)
@@ -1466,16 +1611,23 @@ read_config_vars() {
         METHOD=$(cat "$SS_META/method"           2>/dev/null)
         PUBLIC_IP=$(cat "$SS_META/public_ip"     2>/dev/null)
         PUBLIC_IPV6=$(cat "$SS_META/public_ipv6" 2>/dev/null)
+        INGRESS_IP=$(cat "$SS_META/ingress_ip"   2>/dev/null || true)
+        EGRESS_IP=$(cat "$SS_META/egress_ip"     2>/dev/null || true)
     fi
 
     # 兜底：从配置文件解析
     [[ -z "$EXT_PORT"  ]] && EXT_PORT=$(grep '"server_port"' "$SS_CONFIG" | grep -oE '[0-9]+' | head -1)
     [[ -z "$PASSWORD"  ]] && PASSWORD=$(grep '"password"' "$SS_CONFIG" | awk -F'"' '{print $4}' | head -1)
     [[ -z "$METHOD"    ]] && METHOD=$(grep '"method"' "$SS_CONFIG" | awk -F'"' '{print $4}' | head -1)
+    [ -z "$INGRESS_IP" ] || is_valid_ipv4 "$INGRESS_IP" || INGRESS_IP=""
+    [ -z "$EGRESS_IP" ] || is_valid_ipv4 "$EGRESS_IP" || EGRESS_IP=""
 
     WARP_ACTIVE=0
     DEFAULT_EGRESS_IPV4=""
-    if detect_warp; then
+    if [ -n "${INGRESS_IP:-}" ]; then
+        PUBLIC_IP="$INGRESS_IP"
+        PUBLIC_IPV6=""
+    elif detect_warp; then
         WARP_ACTIVE=1
         local _native_ipv4 _default_ipv4
         _native_ipv4=$(get_native_public_ipv4 2>/dev/null || true)
@@ -1588,15 +1740,20 @@ show_config() {
     fi
 
     local _country _server_name
-    _country=$(get_country_code "$PUBLIC_IP" "$PUBLIC_IPV6")
+    _country=$(get_country_code "${EGRESS_IP:-$PUBLIC_IP}" "$PUBLIC_IPV6")
     _server_name=$(generate_server_name)
 
     echo -e "\n${GREEN}Shadowsocks 配置详情${PLAIN}"
     echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
     echo -e "服务器名称: ${YELLOW}${_server_name}${PLAIN}"
     echo -e "国家/地区: ${YELLOW}${_country} / $(get_country_name "$_country")${PLAIN}"
-    [ -n "$PUBLIC_IP"   ] && echo -e "IPv4 地址 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
-    [ -n "$PUBLIC_IPV6" ] && echo -e "IPv6 地址 : ${YELLOW}${PUBLIC_IPV6}${PLAIN} ${GREEN}(推荐)${PLAIN}"
+    if [ -n "${INGRESS_IP:-}" ] && [ -n "${EGRESS_IP:-}" ]; then
+        echo -e "入口 IPv4 : ${YELLOW}${INGRESS_IP}${PLAIN}（客户端连接）"
+        echo -e "出口绑定  : ${YELLOW}${EGRESS_IP}${PLAIN}（outbound_bind_addr）"
+    else
+        [ -n "$PUBLIC_IP"   ] && echo -e "IPv4 地址 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
+        [ -n "$PUBLIC_IPV6" ] && echo -e "IPv6 地址 : ${YELLOW}${PUBLIC_IPV6}${PLAIN} ${GREEN}(推荐)${PLAIN}"
+    fi
     warn_streaming_egress
 
     if [ "$NAT_MODE" = "1" ] && [ "$EXT_PORT" != "$LISTEN_PORT" ]; then
@@ -2181,7 +2338,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.4.2${PLAIN}"
+        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.5.0${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"

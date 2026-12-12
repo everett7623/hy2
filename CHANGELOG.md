@@ -4,6 +4,18 @@
 
 ---
 
+## v2.5.0 (2026-12-12)
+
+- **家宽 / 落地中转新增「单机双 IP」模式（`landing.sh`、`ROLE=dualip`）**：
+  - 针对“主 IP 为住宅/ISP、副 IP 为 CN2/优化线路”的单机双 IP VPS，在 `[6] 家宽 / 落地中转` 内新增免隧道、免 SSH 的单机双 IP 部署模式（检测到 ≥2 个公网 IPv4 时自动默认推荐）。
+  - 自动枚举本机原生公网 IPv4 与所属网卡，交互选择入口 IP（写进分享链接与 `listen`）和出口 IP（sing-box `direct` 出站与 REALITY 握手写入 `inet4_bind_address`），按源 IPv4 绑定直接命中同网卡 Linux 策略路由，绝不修改系统 `ip rule` / `ip route`。
+  - 复用 `probe-in` 闭环出口验真（`verify_dualip_egress`）：实测确认出口不串流到入口 IP（防 CN2 出口触发风控），失败自动回滚；无住宅 IPv6 时对 AAAA 返回空应答防止 IPv6 泄漏。
+  - `install.sh` 状态栏与 `landing.sh` 主菜单/诊断/节点展示完整支持 `单机双IP` 角色。
+- **五大单机协议支持多 IP 自动入出分离（`anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh`）**：
+  - 单 IP 机器保持零打扰；仅在检测到本机 ≥2 个公网 IPv4 时提示是否启用「双 IP 入出分离」。
+  - `anytls.sh` / `vless.sh` / `proxy.sh` 使用 `listen` 绑定入口 IP + `inet4_bind_address` 绑定出口源 IP，并升级 `ensure_outbound_bind` 避免刷新网卡时覆盖 `inet4_bind_address`；`hy2.sh` 使用 `listen: <入口IP>:<端口>` + `outbounds.direct.bindIPv4`（原生兼容端口跳跃）；`ss.sh` 使用 `server: <入口IP>` + `outbound_bind_addr`。
+- **测试与版本同步**：在 `validate_landing.sh`、`validate_anytls.sh`、`validate_vless.sh`、`validate_proxy.sh`、`validate_hy2_network.sh`、`validate_ss_network.sh` 与 `validate_scripts.sh` 中补齐单机双 IP 与源地址绑定回归测试；统一版本号升级到 v2.5.0。
+
 ## v2.4.2 (2026-12-08)
 
 - **上游兜底版本同步**：`anytls.sh`、`vless.sh`、`proxy.sh`、`landing.sh`、`realm.sh` 的 `SING_BOX_STABLE_FALLBACK_TAG` 从 `v1.13.14` 升级至 `v1.14.8`；`euservhy2.sh` 内置 Hysteria 兜底版本从 `app/v2.9.1` 升级至 `app/v2.14.0`。

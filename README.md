@@ -8,7 +8,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/everett7623/hy2?style=flat&color=yellow)](https://github.com/everett7623/hy2/stargazers)
 [![Last commit](https://img.shields.io/github/last-commit/everett7623/hy2?color=purple)](https://github.com/everett7623/hy2/commits/main)
 
-> 当前版本：v2.4.2（2026-12-08） · 本次更新：sing-box 兜底版本升级至 v1.14.8，EUserv 内置 Hysteria 兜底升级至 app/v2.14.0；`realm.sh` VLESS REALITY 补齐 Cloudflare/CDN 回落拦截与 `max_time_difference: 1m`；同步文档与官网细节修复。
+> 当前版本：v2.5.0（2026-12-12） · 本次更新：新增「单机双 IP（同机优化入口 + 住宅/ISP 出口）」支持！`landing.sh` 新增免隧道单机双 IP 模式（源地址绑定 + 出口闭环验真）；`anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh` 检测到多公网 IPv4 时自动支持双 IP 入出分离，完全兼容同网卡双 IP 策略路由且不修改系统 `ip rule`。
 
 ## 目录
 
@@ -35,7 +35,8 @@
 | 节点导出 | 按协议输出 URI、Mihomo、Surfboard、Shadowrocket、Loon、Quantumult X 与二维码 |
 | 服务管理 | 安装、重装、查看状态、启停、重启、日志、修改配置、升级和卸载 |
 | 共享核心 | AnyTLS、VLESS、HTTP/SOCKS 与家宽中转安全共用 sing-box，升级前检查全部现存配置 |
-| 家宽中转 | 节点协议可选 AnyTLS（默认）或 VLESS REALITY；隧道可选 WireGuard（UDP）或 AnyTLS TCP（禁 UDP）；线路机一键 SSH 部署落地机，自动验证出口 IP，失败两端回滚 |
+| 家宽中转 | 节点协议可选 AnyTLS（默认）或 VLESS REALITY；支持**双机隧道**（WireGuard UDP / AnyTLS TCP，线路机一键 SSH 部署落地机并自动验证出口 IP）与**单机双 IP**（免隧道，同机 CN2/优化入口 + 住宅/ISP 出口源地址绑定 + 出口验真） |
+| 单机多 IP 入出分离 | `anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh` 在检测到本机 ≥2 个公网 IPv4 时自动提示启用入出分离（单 IP 机器无感），按源 IPv4 绑定出口而不改系统策略路由 |
 | Realm TCP 中转 | 落地机跑节点、线路机 realm 纯 TCP 转发；适合禁 UDP 且习惯传统中转的场景，一键 SSH 部署 |
 | 安全防护 | Hysteria 2 默认静态零回源伪装（`type: string`）；VLESS REALITY 拦截 Cloudflare/CDN 回落并启用 `max_time_difference`；HTTP/SOCKS 支持源 IP 白名单；内置一键安全与滥用自查 |
 | 系统工具 | 网络诊断、安全与滥用自查（端口/活跃连接 Top 10/配置合规扫描）、手动备份/恢复（恢复前校验归档、失败自动回滚），以及按需启用标准 `bbr + fq` |

@@ -717,4 +717,31 @@ curl() { printf 'upstream error'; }
 ! get_default_public_ipv6
 )
 
+# ---------------------------------------------------------------------------
+# 双 IP 入出分离（同网卡多公网 IPv4，源地址绑定且不被 ensure_outbound_bind 覆盖）
+# ---------------------------------------------------------------------------
+(
+ANYTLS_LIB_ONLY=1 . ./anytls.sh
+_d=$(mktemp -d)
+trap 'rm -rf "$_d"' EXIT
+ANYTLS_DIR="$_d/sb"; ANYTLS_CONFIG="$ANYTLS_DIR/anytls.json"; ANYTLS_META="$ANYTLS_DIR/meta"; ANYTLS_CERT_DIR="$ANYTLS_DIR/cert"
+LISTEN_PORT=24443; EXT_PORT=24443; PASSWORD=DualIpPass1234; NAT_MODE=0; BIND_FAMILY=v4; BIND_INTERFACE=eth0
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20; LISTEN_HOST=198.51.100.30; PUBLIC_IP=198.51.100.30; PUBLIC_IPV6=""
+SERVER_NAME=www.amd.com; CERT_MODE=self_signed; CERT_PATH="$ANYTLS_CERT_DIR/cert.pem"; KEY_PATH="$ANYTLS_CERT_DIR/key.pem"; MANAGED_SING_BOX=1
+write_config
+grep -q '"listen": "198.51.100.30"' "$ANYTLS_CONFIG"
+grep -q '"inet4_bind_address": "203.0.113.20"' "$ANYTLS_CONFIG"
+( ! grep -q '"bind_interface"' "$ANYTLS_CONFIG" )
+LISTEN_HOST=""; INGRESS_IP=""; EGRESS_IP=""; PUBLIC_IP=""
+read_config
+[ "$LISTEN_HOST" = "198.51.100.30" ]
+[ "$INGRESS_IP" = "198.51.100.30" ]
+[ "$EGRESS_IP" = "203.0.113.20" ]
+[ "$PUBLIC_IP" = "198.51.100.30" ]
+get_native_egress_interface() { printf 'eth0'; }
+ensure_outbound_bind rewrite
+grep -q '"inet4_bind_address": "203.0.113.20"' "$ANYTLS_CONFIG"
+( ! grep -q '"bind_interface"' "$ANYTLS_CONFIG" )
+)
+
 echo "AnyTLS behavior validation passed."

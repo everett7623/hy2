@@ -1081,6 +1081,92 @@ ROLE=exit; TUNNEL_TYPE=tcp
 ROLE=exit; TUNNEL_TYPE=wireguard
 [ "$(role_proto)" = udp ]
 
+# --- 单机双 IP 模式（同网卡双 IPv4 + 源地址策略路由，免隧道）---
+(
+LANDING_LIB_ONLY=1 . ./landing.sh
+ip() {
+    case "$*" in
+        '-4 addr show scope global')
+            printf '1: lo:\n    inet 127.0.0.1/8 scope host lo\n'
+            printf '2: eth0:\n    inet 203.0.113.20/26 scope global eth0\n    inet 198.51.100.30/27 scope global eth0\n'
+            printf '3: docker0:\n    inet 172.17.0.1/16 scope global docker0\n'
+            printf '4: wgcf:\n    inet 172.16.0.2/32 scope global wgcf\n'
+            ;;
+        '-4 addr show')
+            printf '    inet 203.0.113.20/26 scope global eth0\n    inet 198.51.100.30/27 scope global eth0\n'
+            ;;
+        *) return 1 ;;
+    esac
+}
+[ "$(count_local_public_ipv4s)" = "2" ]
+list_local_public_ipv4s | grep -qx '203.0.113.20 eth0'
+list_local_public_ipv4s | grep -qx '198.51.100.30 eth0'
+( ! list_local_public_ipv4s | grep -q '172\.' )
+is_local_ipv4 203.0.113.20
+is_local_ipv4 198.51.100.30
+! is_local_ipv4 192.0.2.99
+
+# AnyTLS 单机双 IP：入站绑 CN2（198.51.100.30），出站按源 IPv4 绑住宅（203.0.113.20），不写 bind_interface
+ROLE=dualip; NODE_PROTO=anytls; ANYTLS_PASSWORD="$TEST_ANYTLS_PASS"; SERVER_NAME=www.amd.com
+LISTEN_PORT=34567; EXT_PORT=34567; NAT_MODE=0; BIND_FAMILY=v4
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20; LISTEN_HOST=198.51.100.30
+PUBLIC_IP=198.51.100.30; PUBLIC_IPV6=""; EXIT_IPV4=203.0.113.20; EXIT_HAS_IPV6=0
+PROBE_PORT=41234; PROBE_USER="$TEST_PROBE_USER"; PROBE_PASS="$TEST_PROBE_PASS"
+MANAGED_SING_BOX=1; AUTO_UPDATE=0
+generate_landing_certificate force
+write_config
+grep -q '"tag": "anytls-in"' "$LANDING_CONFIG"
+grep -q '"listen": "198.51.100.30"' "$LANDING_CONFIG"
+grep -q '"tag": "egress-out"' "$LANDING_CONFIG"
+grep -q '"inet4_bind_address": "203.0.113.20"' "$LANDING_CONFIG"
+grep -q '"port": 53, "action": "hijack-dns"' "$LANDING_CONFIG"
+grep -q '"query_type": \["AAAA"\], "action": "predefined"' "$LANDING_CONFIG"
+grep -q '"outbound": "egress-out"' "$LANDING_CONFIG"
+( ! grep -q '"bind_interface"' "$LANDING_CONFIG" )
+( ! grep -q '"type": "wireguard"' "$LANDING_CONFIG" )
+write_meta
+reset_config_vars; read_config
+[ "$ROLE" = dualip ]
+[ "$INGRESS_IP" = 198.51.100.30 ]
+[ "$EGRESS_IP" = 203.0.113.20 ]
+[ "$PUBLIC_IP" = 198.51.100.30 ]
+[ "$LISTEN_HOST" = 198.51.100.30 ]
+
+# VLESS REALITY 单机双 IP：handshake 与 egress-out 均绑定出口源 IPv4
+ROLE=dualip; NODE_PROTO=vless; UUID="$TEST_UUID"
+REALITY_PRIVATE_KEY="$TEST_REALITY_PRIV"; REALITY_PUBLIC_KEY="$TEST_REALITY_PUB"
+SHORT_ID="$TEST_SHORT_ID"; SERVER_NAME=www.apple.com; HANDSHAKE_PORT=443
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20; LISTEN_HOST=198.51.100.30
+write_config
+grep -q '"tag": "vless-in"' "$LANDING_CONFIG"
+grep -q '"listen": "198.51.100.30"' "$LANDING_CONFIG"
+[ "$(grep -c '"inet4_bind_address": "203.0.113.20"' "$LANDING_CONFIG")" = "2" ]
+write_meta
+reset_config_vars; read_config
+[ "$ROLE" = dualip ] && [ "$NODE_PROTO" = vless ]
+
+# 入口与出口相同必须拒绝
+INGRESS_IP=203.0.113.20; EGRESS_IP=203.0.113.20
+! validate_dualip_meta
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20
+
+# 单机双 IP 出口验证：落到入口 IP（CN2 串流）必须失败，落到出口 IP（住宅）通过
+sleep() { :; }
+probe_via_tunnel() { printf '198.51.100.30'; }
+! verify_dualip_egress 2 >/dev/null
+probe_via_tunnel() { printf '203.0.113.20'; }
+verify_dualip_egress 2 >/dev/null
+[ "$LAST_EGRESS_IP" = 203.0.113.20 ]
+
+# show_config 在单机双 IP 模式下分享链接必须使用入口 IP（198.51.100.30）
+get_country_code() { printf 'KR'; }
+get_country_name() { printf 'South Korea'; }
+_dual_out=$(show_config uri </dev/null 2>&1 || true)
+printf '%s\n' "$_dual_out" | grep -q '家宽单机双 IP 节点'
+printf '%s\n' "$_dual_out" | grep -qF "@198.51.100.30:34567"
+( ! printf '%s\n' "$_dual_out" | grep -qF "@203.0.113.20:34567" )
+)
+
 # --- 卸载：线路机，共享核心无其他使用者时随最后一个协议移除 ---
 : > "$SING_BOX_MANAGED_MARKER"
 MANAGED_SING_BOX=1

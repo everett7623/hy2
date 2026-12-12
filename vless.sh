@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：VLESS Management Script
-# 版本：v2.4.2
+# 版本：v2.5.0
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-12-08
+# 更新日期: 2026-12-12
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -95,6 +95,8 @@ PUBLIC_IPV6=""
 DEFAULT_EGRESS_IPV4=""
 WARP_ACTIVE=0
 BIND_INTERFACE=""
+INGRESS_IP=""
+EGRESS_IP=""
 BIND_FAMILY="v4"
 LISTEN_HOST="::"
 LISTEN_PORT=""
@@ -876,6 +878,129 @@ get_native_local_ipv4() {
     '
 }
 
+list_local_public_ipv4s() {
+    command -v ip >/dev/null 2>&1 || return 0
+    local _ip _iface _seen=""
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        is_valid_ipv4 "$_ip" || continue
+        is_private_ipv4 "$_ip" && continue
+        case " $_seen " in
+            *" $_ip "*) continue ;;
+        esac
+        _seen="${_seen} ${_ip}"
+        printf '%s %s\n' "$_ip" "$_iface"
+    done <<EOF
+$(ip -4 addr show scope global 2>/dev/null | awk '
+    /^[0-9]+:/ { iface=$2; sub(/:.*/, "", iface) }
+    /inet / && iface !~ /^(lo|wgcf|warp|tun|wg|tailscale|zt|docker|br-|veth|virbr|cni|flannel)/ {
+        addr=$2; sub(/\/.*/, "", addr);
+        print addr, iface
+    }
+')
+EOF
+}
+
+is_local_ipv4() {
+    local _target="$1"
+    is_valid_ipv4 "$_target" || return 1
+    command -v ip >/dev/null 2>&1 || return 1
+    ip -4 addr show 2>/dev/null | awk '
+        /inet / { addr=$2; sub(/\/.*/, "", addr); print addr }
+    ' | grep -qxF "$_target"
+}
+
+# 仅当本机检测到 >=2 个公网 IPv4 时询问是否启用双 IP 入出分离（单 IP 机器无任何额外提示）。
+prompt_dualip_split() {
+    local -a _ips=() _ifaces=()
+    local _ip _iface _i=0 _def_in="" _def_out="" _ans _input _sel
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        _ips+=("$_ip")
+        _ifaces+=("$_iface")
+    done <<EOF
+$(list_local_public_ipv4s)
+EOF
+    [ "${#_ips[@]}" -ge 2 ] || return 0
+
+    echo -e "\n${SKYBLUE}--- 检测到多公网 IPv4（支持双 IP 入出分离）---${PLAIN}"
+    while [ "$_i" -lt "${#_ips[@]}" ]; do
+        local _mark=""
+        if [ -n "${DEFAULT_EGRESS_IPV4:-}" ] && [ "${_ips[$_i]}" = "$DEFAULT_EGRESS_IPV4" ]; then
+            _mark=" ${GREEN}[当前默认出口]${PLAIN}"
+            [ -z "$_def_out" ] && _def_out=$((_i + 1))
+        elif [ -z "$_def_in" ]; then
+            _def_in=$((_i + 1))
+        fi
+        echo -e "  $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_mark}"
+        _i=$((_i + 1))
+    done
+    [ -n "$_def_out" ] || _def_out=1
+    if [ -z "$_def_in" ] || [ "$_def_in" = "$_def_out" ]; then
+        [ "$_def_out" = "1" ] && _def_in=2 || _def_in=1
+    fi
+
+    read -r -p "是否启用「双 IP 入出分离」（如 CN2 入口 + 住宅/ISP 出口）？[y/N]: " _ans
+    case "$_ans" in
+        [yY]*) ;;
+        *) return 0 ;;
+    esac
+
+    while true; do
+        read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号或 IPv4]: " _input
+        [ -z "$_input" ] && _input="$_def_in"
+        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if is_valid_ipv4 "$_sel"; then
+            INGRESS_IP="$_sel"
+            break
+        fi
+        echo -e "${RED}入口 IP 无效，请输入编号或合法 IPv4${PLAIN}"
+    done
+
+    while true; do
+        if [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
+            read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号或 IPv4]: " _input
+            [ -z "$_input" ] && _input="$_def_out"
+        else
+            read -r -p "出口 IP（访问网站，如住宅/ISP，可填编号或本机 IPv4）: " _input
+        fi
+        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if ! is_valid_ipv4 "$_sel" || [ "$_sel" = "$INGRESS_IP" ]; then
+            echo -e "${RED}出口 IP 无效或与入口 IP 相同${PLAIN}"
+            continue
+        fi
+        if ! is_local_ipv4 "$_sel"; then
+            echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法绑定源地址${PLAIN}"
+            continue
+        fi
+        EGRESS_IP="$_sel"
+        break
+    done
+
+    if is_local_ipv4 "$INGRESS_IP"; then
+        LISTEN_HOST="$INGRESS_IP"
+        NAT_MODE=0
+    else
+        LISTEN_HOST="0.0.0.0"
+        NAT_MODE=1
+    fi
+    PUBLIC_IP="$INGRESS_IP"
+    PUBLIC_IPV6=""
+    BIND_FAMILY="v4"
+    echo -e "${GREEN}✓ 已启用双 IP 入出分离：入口 ${INGRESS_IP}（监听 ${LISTEN_HOST}）→ 出口源 IP ${EGRESS_IP}${PLAIN}"
+    return 0
+}
+
 detect_network() {
     echo -e "${YELLOW}正在检测网络环境...${PLAIN}"
     NAT_MODE=0; HAS_IPV4=0; HAS_IPV6=0; PUBLIC_IP=""; PUBLIC_IPV6=""; DEFAULT_EGRESS_IPV4=""; WARP_ACTIVE=0; BIND_INTERFACE=""; BIND_FAMILY="v4"; LISTEN_HOST="::"; IPV4_UNVERIFIED=0
@@ -982,6 +1107,18 @@ detect_network() {
     fi
     if [ -n "$BIND_INTERFACE" ]; then
         echo -e "  出站网卡: ${GREEN}${BIND_INTERFACE}${PLAIN}"
+    fi
+    if [ -n "${INGRESS_IP:-}" ] && [ -n "${EGRESS_IP:-}" ]; then
+        PUBLIC_IP="$INGRESS_IP"
+        PUBLIC_IPV6=""
+        BIND_FAMILY="v4"
+        if is_local_ipv4 "$INGRESS_IP"; then
+            LISTEN_HOST="$INGRESS_IP"
+            NAT_MODE=0
+        else
+            LISTEN_HOST="0.0.0.0"
+            NAT_MODE=1
+        fi
     fi
     return 0
 }
@@ -1486,7 +1623,7 @@ render_uri() {
 write_config() {
     mkdir -p "$VLESS_DIR" "$VLESS_META"
     chmod 700 "$VLESS_META"
-    local _tmp_config _tmp_meta _domain_strategy _outbound_json
+    local _tmp_config _tmp_meta _domain_strategy _outbound_json _handshake_bind=""
     _domain_strategy=$(reality_domain_strategy)
     _tmp_config=$(mktemp "${VLESS_DIR}/vless.json.new.XXXXXX" 2>/dev/null) || return 1
     _tmp_meta=$(mktemp "${VLESS_META}/config.env.new.XXXXXX" 2>/dev/null) || {
@@ -1494,7 +1631,11 @@ write_config() {
         return 1
     }
     [ -z "$BIND_INTERFACE" ] && BIND_INTERFACE=$(get_native_egress_interface 2>/dev/null || true)
-    if [ -n "$BIND_INTERFACE" ]; then
+    if [ -n "$EGRESS_IP" ]; then
+        _outbound_json="{ \"type\": \"direct\", \"tag\": \"direct\", \"inet4_bind_address\": \"${EGRESS_IP}\" }"
+        _handshake_bind="
+            \"inet4_bind_address\": \"${EGRESS_IP}\","
+    elif [ -n "$BIND_INTERFACE" ]; then
         _outbound_json="{ \"type\": \"direct\", \"tag\": \"direct\", \"bind_interface\": \"${BIND_INTERFACE}\" }"
     else
         _outbound_json="{ \"type\": \"direct\", \"tag\": \"direct\" }"
@@ -1527,7 +1668,7 @@ write_config() {
           "enabled": true,
           "handshake": {
             "server": "${SERVER_NAME}",
-            "server_port": ${HANDSHAKE_PORT},
+            "server_port": ${HANDSHAKE_PORT},${_handshake_bind}
             "domain_resolver": {
               "server": "reality-local",
               "strategy": "${_domain_strategy}"
@@ -1557,6 +1698,8 @@ SHORT_ID=${SHORT_ID}
 NAT_MODE=${NAT_MODE}
 BIND_FAMILY=${BIND_FAMILY}
 BIND_INTERFACE=${BIND_INTERFACE}
+INGRESS_IP=${INGRESS_IP}
+EGRESS_IP=${EGRESS_IP}
 LISTEN_HOST=${LISTEN_HOST}
 SERVER_NAME=${SERVER_NAME}
 HANDSHAKE_PORT=${HANDSHAKE_PORT}
@@ -1595,6 +1738,8 @@ atomic_write_meta() {
 read_config() {
     [ -f "$VLESS_CONFIG" ] && [ -f "$VLESS_META/config.env" ] || return 1
     CONFIG_SCHEMA=0
+    INGRESS_IP=""
+    EGRESS_IP=""
     while IFS='=' read -r _key _value; do
         case "$_key" in
             LISTEN_PORT) LISTEN_PORT="$_value" ;;
@@ -1606,6 +1751,8 @@ read_config() {
             NAT_MODE) NAT_MODE="$_value" ;;
             BIND_FAMILY) BIND_FAMILY="$_value" ;;
             BIND_INTERFACE) BIND_INTERFACE="$_value" ;;
+            INGRESS_IP) INGRESS_IP="$_value" ;;
+            EGRESS_IP) EGRESS_IP="$_value" ;;
             LISTEN_HOST) LISTEN_HOST="$_value" ;;
             SERVER_NAME) SERVER_NAME="$_value" ;;
             HANDSHAKE_PORT) HANDSHAKE_PORT="$_value" ;;
@@ -1623,11 +1770,17 @@ read_config() {
     validate_port "$HANDSHAKE_PORT" || return 1
     case "$NAT_MODE" in 0|1) ;; *) return 1 ;; esac
     case "$BIND_FAMILY" in v4|v6) ;; *) return 1 ;; esac
-    case "$LISTEN_HOST" in 0.0.0.0|::) ;; *) LISTEN_HOST="::" ;; esac
+    case "$LISTEN_HOST" in
+        0.0.0.0|::) ;;
+        *) is_valid_ipv4 "$LISTEN_HOST" || LISTEN_HOST="::" ;;
+    esac
+    [ -z "$INGRESS_IP" ] || is_valid_ipv4 "$INGRESS_IP" || INGRESS_IP=""
+    [ -z "$EGRESS_IP" ] || is_valid_ipv4 "$EGRESS_IP" || EGRESS_IP=""
     case "$MANAGED_SING_BOX" in 0|1) ;; *) MANAGED_SING_BOX=0 ;; esac
     case "$CONFIG_SCHEMA" in ''|*[!0-9]*) CONFIG_SCHEMA=0 ;; esac
     [ -z "${PUBLIC_IP:-}"   ] && PUBLIC_IP=$(cat "$VLESS_META/public_ip"   2>/dev/null || true)
     [ -z "${PUBLIC_IPV6:-}" ] && PUBLIC_IPV6=$(cat "$VLESS_META/public_ipv6" 2>/dev/null || true)
+    [ -n "$INGRESS_IP" ] && PUBLIC_IP="$INGRESS_IP"
     return 0
 }
 
@@ -1754,7 +1907,10 @@ read_config_live() {
     local _warp_active=0
     WARP_ACTIVE=0
     DEFAULT_EGRESS_IPV4=""
-    if detect_warp; then
+    if [ -n "${INGRESS_IP:-}" ]; then
+        PUBLIC_IP="$INGRESS_IP"
+        PUBLIC_IPV6=""
+    elif detect_warp; then
         _warp_active=1
         WARP_ACTIVE=1
         local _native_ipv4 _default_ipv4
@@ -1973,27 +2129,34 @@ shared_landing_service_restart() {
 ensure_outbound_bind() {
     local _mode="${1:-memory}" _iface="" _need_rewrite=0 _json_has_bind=0
     local _old_bind="$BIND_INTERFACE"
-    _iface=$(get_native_egress_interface 2>/dev/null || true)
-    if [ -n "$BIND_INTERFACE" ] && command -v ip >/dev/null 2>&1; then
-        if ! ip link show "$BIND_INTERFACE" >/dev/null 2>&1; then
-            BIND_INTERFACE=""
+    if [ -n "${EGRESS_IP:-}" ]; then
+        if [ -f "$VLESS_CONFIG" ] && grep -qF "\"inet4_bind_address\": \"${EGRESS_IP}\"" "$VLESS_CONFIG" 2>/dev/null; then
+            return 0
+        fi
+        _need_rewrite=1
+    else
+        _iface=$(get_native_egress_interface 2>/dev/null || true)
+        if [ -n "$BIND_INTERFACE" ] && command -v ip >/dev/null 2>&1; then
+            if ! ip link show "$BIND_INTERFACE" >/dev/null 2>&1; then
+                BIND_INTERFACE=""
+                _need_rewrite=1
+            fi
+        fi
+        if [ -n "$_iface" ]; then
+            if [ -z "$BIND_INTERFACE" ] || [ "$BIND_INTERFACE" != "$_iface" ]; then
+                BIND_INTERFACE="$_iface"
+                _need_rewrite=1
+            fi
+        fi
+        if [ -f "$VLESS_CONFIG" ] && grep -q '"bind_interface"' "$VLESS_CONFIG" 2>/dev/null; then
+            _json_has_bind=1
+        fi
+        if [ -n "$BIND_INTERFACE" ] && ! grep -qF "\"bind_interface\": \"${BIND_INTERFACE}\"" "$VLESS_CONFIG" 2>/dev/null; then
             _need_rewrite=1
         fi
-    fi
-    if [ -n "$_iface" ]; then
-        if [ -z "$BIND_INTERFACE" ] || [ "$BIND_INTERFACE" != "$_iface" ]; then
-            BIND_INTERFACE="$_iface"
+        if [ -z "$BIND_INTERFACE" ] && [ "$_json_has_bind" = "1" ]; then
             _need_rewrite=1
         fi
-    fi
-    if [ -f "$VLESS_CONFIG" ] && grep -q '"bind_interface"' "$VLESS_CONFIG" 2>/dev/null; then
-        _json_has_bind=1
-    fi
-    if [ -n "$BIND_INTERFACE" ] && ! grep -qF "\"bind_interface\": \"${BIND_INTERFACE}\"" "$VLESS_CONFIG" 2>/dev/null; then
-        _need_rewrite=1
-    fi
-    if [ -z "$BIND_INTERFACE" ] && [ "$_json_has_bind" = "1" ]; then
-        _need_rewrite=1
     fi
     [ "$_mode" = "rewrite" ] || return 0
     [ "$_need_rewrite" = "1" ] || return 0
@@ -2195,7 +2358,9 @@ configure_vless() {
 
 install_vless() {
     install_dependencies || { read -r -p "按回车键返回主菜单..." _; return; }
+    INGRESS_IP=""; EGRESS_IP=""
     detect_network
+    prompt_dualip_split || { read -r -p "按回车键返回主菜单..." _; return; }
     backup_current_install || { echo -e "${RED}无法创建安装备份，已取消操作${PLAIN}"; read -r -p "按回车键返回主菜单..." _; return; }
     ensure_vless_bin || { restore_current_install; read -r -p "按回车键返回主菜单..." _; return; }
     configure_vless || { restore_current_install; read -r -p "按回车键返回主菜单..." _; return; }
@@ -2516,15 +2681,20 @@ show_config() {
     read_config_live || { echo -e "${RED}未找到 VLESS 配置${PLAIN}"; sleep 2; return; }
 
     local _country _server_name
-    _country=$(get_country_code "$PUBLIC_IP" "$PUBLIC_IPV6")
+    _country=$(get_country_code "${EGRESS_IP:-$PUBLIC_IP}" "$PUBLIC_IPV6")
     _server_name=$(generate_server_name)
 
     echo -e "\n${GREEN}VLESS + REALITY + Vision 配置详情${PLAIN}"
     echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
     echo -e "服务器名称: ${YELLOW}${_server_name}${PLAIN}"
     echo -e "国家/地区: ${YELLOW}${_country} / $(get_country_name "$_country")${PLAIN}"
-    [ -n "$PUBLIC_IP"   ] && echo -e "IPv4 地址 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
-    [ -n "$PUBLIC_IPV6" ] && echo -e "IPv6 地址 : ${YELLOW}${PUBLIC_IPV6}${PLAIN}"
+    if [ -n "${INGRESS_IP:-}" ] && [ -n "${EGRESS_IP:-}" ]; then
+        echo -e "入口 IPv4 : ${YELLOW}${INGRESS_IP}${PLAIN}（客户端连接）"
+        echo -e "出口绑定  : ${YELLOW}${EGRESS_IP}${PLAIN}（inet4_bind_address）"
+    else
+        [ -n "$PUBLIC_IP"   ] && echo -e "IPv4 地址 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
+        [ -n "$PUBLIC_IPV6" ] && echo -e "IPv6 地址 : ${YELLOW}${PUBLIC_IPV6}${PLAIN}"
+    fi
     warn_streaming_egress
     if [ "$NAT_MODE" = "1" ] && [ "$EXT_PORT" != "$LISTEN_PORT" ]; then
         echo -e "监听端口 : ${YELLOW}${LISTEN_PORT}${PLAIN}  ${RED}← 本机监听${PLAIN}"
@@ -3251,7 +3421,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}VLESS Management Script${PLAIN} ${DIM}v2.4.2${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}VLESS Management Script${PLAIN} ${DIM}v2.5.0${PLAIN}"
         echo -e "  ${DIM}sing-box native VLESS inbound${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

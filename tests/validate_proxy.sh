@@ -354,4 +354,32 @@ curl() { printf 'upstream error'; }
 ! get_default_public_ipv6
 )
 
+# ---------------------------------------------------------------------------
+# 双 IP 入出分离（同网卡多公网 IPv4，mixed 监听入口 IP、出站按源 IPv4 绑定住宅出口）
+# ---------------------------------------------------------------------------
+(
+PROXY_LIB_ONLY=1 . ./proxy.sh
+_d=$(mktemp -d)
+trap 'rm -rf "$_d"' EXIT
+PROXY_DIR="$_d/sb"; PROXY_CONFIG="$PROXY_DIR/proxy.json"; PROXY_META="$PROXY_DIR/meta"
+LISTEN_PORT=24445; EXT_PORT=24445; PROXY_USER=proxyuser; PROXY_PASS=ProxyPass1234
+NAT_MODE=0; BIND_FAMILY=v4; BIND_INTERFACE=eth0; PROXY_ALLOW_IPS=""
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20; LISTEN_HOST=198.51.100.30; PUBLIC_IP=198.51.100.30; PUBLIC_IPV6=""
+MANAGED_SING_BOX=1
+write_config
+grep -q '"listen": "198.51.100.30"' "$PROXY_CONFIG"
+grep -q '"inet4_bind_address": "203.0.113.20"' "$PROXY_CONFIG"
+( ! grep -q '"bind_interface"' "$PROXY_CONFIG" )
+LISTEN_HOST=""; INGRESS_IP=""; EGRESS_IP=""; PUBLIC_IP=""
+read_config
+[ "$LISTEN_HOST" = "198.51.100.30" ]
+[ "$INGRESS_IP" = "198.51.100.30" ]
+[ "$EGRESS_IP" = "203.0.113.20" ]
+[ "$PUBLIC_IP" = "198.51.100.30" ]
+get_native_egress_interface() { printf 'eth0'; }
+ensure_outbound_bind rewrite
+grep -q '"inet4_bind_address": "203.0.113.20"' "$PROXY_CONFIG"
+( ! grep -q '"bind_interface"' "$PROXY_CONFIG" )
+)
+
 echo 'HTTP/SOCKS proxy validation passed.'

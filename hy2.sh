@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Hysteria2 Management Script
-# 版本：v2.4.2
+# 版本：v2.5.0
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
-# 更新日期: 2026-12-08
+# 更新日期: 2026-12-12
 #
 # 支持系统:
 #   Debian 10/11/12+
@@ -103,6 +103,8 @@ UPGRADE_LOCK_MODE=""
 # --- 运行时变量 ---
 NAT_MODE=0
 IPV4_UNVERIFIED=0
+INGRESS_IP=""
+EGRESS_IP=""
 IPV6_ONLY=0
 HAS_IPV4=0
 HAS_IPV6=0
@@ -522,6 +524,127 @@ get_native_local_ipv4() {
     ip -4 addr show dev "$_iface" scope global 2>/dev/null | awk '
         /inet / { addr=$2; sub(/\/.*/, "", addr); print addr; exit }
     '
+}
+
+list_local_public_ipv4s() {
+    command -v ip >/dev/null 2>&1 || return 0
+    local _ip _iface _seen=""
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        is_valid_ipv4 "$_ip" || continue
+        is_private_ipv4 "$_ip" && continue
+        case " $_seen " in
+            *" $_ip "*) continue ;;
+        esac
+        _seen="${_seen} ${_ip}"
+        printf '%s %s\n' "$_ip" "$_iface"
+    done <<EOF
+$(ip -4 addr show scope global 2>/dev/null | awk '
+    /^[0-9]+:/ { iface=$2; sub(/:.*/, "", iface) }
+    /inet / && iface !~ /^(lo|wgcf|warp|tun|wg|tailscale|zt|docker|br-|veth|virbr|cni|flannel)/ {
+        addr=$2; sub(/\/.*/, "", addr);
+        print addr, iface
+    }
+')
+EOF
+}
+
+is_local_ipv4() {
+    local _target="$1"
+    is_valid_ipv4 "$_target" || return 1
+    command -v ip >/dev/null 2>&1 || return 1
+    ip -4 addr show 2>/dev/null | awk '
+        /inet / { addr=$2; sub(/\/.*/, "", addr); print addr }
+    ' | grep -qxF "$_target"
+}
+
+# 仅当本机检测到 >=2 个公网 IPv4 时询问是否启用双 IP 入出分离（单 IP 机器无任何额外提示）。
+prompt_dualip_split() {
+    local -a _ips=() _ifaces=()
+    local _ip _iface _i=0 _def_in="" _def_out="" _ans _input _sel
+    while read -r _ip _iface; do
+        [ -n "$_ip" ] || continue
+        _ips+=("$_ip")
+        _ifaces+=("$_iface")
+    done <<EOF
+$(list_local_public_ipv4s)
+EOF
+    [ "${#_ips[@]}" -ge 2 ] || return 0
+
+    echo -e "\n${SKYBLUE}--- 检测到多公网 IPv4（支持双 IP 入出分离）---${PLAIN}"
+    while [ "$_i" -lt "${#_ips[@]}" ]; do
+        local _mark=""
+        if [ -n "${DEFAULT_EGRESS_IPV4:-}" ] && [ "${_ips[$_i]}" = "$DEFAULT_EGRESS_IPV4" ]; then
+            _mark=" ${GREEN}[当前默认出口]${PLAIN}"
+            [ -z "$_def_out" ] && _def_out=$((_i + 1))
+        elif [ -z "$_def_in" ]; then
+            _def_in=$((_i + 1))
+        fi
+        echo -e "  $((_i + 1))) ${_ips[$_i]} (${_ifaces[$_i]})${_mark}"
+        _i=$((_i + 1))
+    done
+    [ -n "$_def_out" ] || _def_out=1
+    if [ -z "$_def_in" ] || [ "$_def_in" = "$_def_out" ]; then
+        [ "$_def_out" = "1" ] && _def_in=2 || _def_in=1
+    fi
+
+    read -r -p "是否启用「双 IP 入出分离」（如 CN2 入口 + 住宅/ISP 出口）？[y/N]: " _ans
+    case "$_ans" in
+        [yY]*) ;;
+        *) return 0 ;;
+    esac
+
+    while true; do
+        read -r -p "入口 IP（客户端连接，如 CN2）[默认 ${_def_in}: ${_ips[$((_def_in - 1))]}，可填编号或 IPv4]: " _input
+        [ -z "$_input" ] && _input="$_def_in"
+        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if is_valid_ipv4 "$_sel"; then
+            INGRESS_IP="$_sel"
+            break
+        fi
+        echo -e "${RED}入口 IP 无效，请输入编号或合法 IPv4${PLAIN}"
+    done
+
+    while true; do
+        if [ "${_ips[$((_def_out - 1))]}" != "$INGRESS_IP" ]; then
+            read -r -p "出口 IP（访问网站，如住宅/ISP）[默认 ${_def_out}: ${_ips[$((_def_out - 1))]}，可填编号或 IPv4]: " _input
+            [ -z "$_input" ] && _input="$_def_out"
+        else
+            read -r -p "出口 IP（访问网站，如住宅/ISP，可填编号或本机 IPv4）: " _input
+        fi
+        _input=$(printf '%s' "$_input" | tr -d ' \t\r\n')
+        if printf '%s\n' "$_input" | grep -qE '^[0-9]+$' && [ "$_input" -ge 1 ] && [ "$_input" -le "${#_ips[@]}" ]; then
+            _sel="${_ips[$((_input - 1))]}"
+        else
+            _sel="$_input"
+        fi
+        if ! is_valid_ipv4 "$_sel" || [ "$_sel" = "$INGRESS_IP" ]; then
+            echo -e "${RED}出口 IP 无效或与入口 IP 相同${PLAIN}"
+            continue
+        fi
+        if ! is_local_ipv4 "$_sel"; then
+            echo -e "${RED}出口 IP (${_sel}) 不在本机网卡上，无法绑定源地址${PLAIN}"
+            continue
+        fi
+        EGRESS_IP="$_sel"
+        break
+    done
+
+    if is_local_ipv4 "$INGRESS_IP"; then
+        NAT_MODE=0
+    else
+        NAT_MODE=1
+    fi
+    PUBLIC_IP="$INGRESS_IP"
+    PUBLIC_IPV6=""
+    IPV6_ONLY=0
+    echo -e "${GREEN}✓ 已启用双 IP 入出分离：入口 ${INGRESS_IP} → 出口源 IP ${EGRESS_IP}${PLAIN}"
+    return 0
 }
 
 detect_network() {
@@ -1113,7 +1236,7 @@ is_cloudflare_domain() {
 }
 
 write_hy2_config() {
-    local _listen_addr="$1" _config_dir _tmp_config _masq_block
+    local _listen_addr="$1" _config_dir _tmp_config _masq_block _outbound_block=""
     _config_dir=$(dirname "$HY_CONFIG")
     _tmp_config=$(mktemp "${_config_dir}/config.yaml.XXXXXX" 2>/dev/null) || return 1
     if [ "${MASQUERADE_MODE:-string}" = "proxy" ]; then
@@ -1131,6 +1254,15 @@ write_hy2_config() {
       content-type: text/html; charset=utf-8
     statusCode: 404"
     fi
+    if [ -n "${EGRESS_IP:-}" ]; then
+        _outbound_block="
+outbounds:
+  - name: direct
+    type: direct
+    direct:
+      mode: 4
+      bindIPv4: ${EGRESS_IP}"
+    fi
     if ! cat > "$_tmp_config" <<EOF
 listen: $_listen_addr
 
@@ -1146,7 +1278,7 @@ bandwidth:
   up: ${BW_UP} mbps
   down: ${BW_DOWN} mbps
 
-${_masq_block}
+${_masq_block}${_outbound_block}
 EOF
     then
         rm -f "$_tmp_config"
@@ -1162,7 +1294,9 @@ EOF
 
 install_hy2() {
     install_dependencies || return
+    INGRESS_IP=""; EGRESS_IP=""
     detect_network
+    prompt_dualip_split || return
     echo ""
     # GitHub 全线不可达时，官方永久镜像仍可能可用，不应因此阻断全新安装；
     # 版本改由下载后从二进制自身读取。升级路径不走这里：版本未知时
@@ -1219,13 +1353,17 @@ install_hy2() {
         local _hop_cfg
         _hop_cfg=$(echo "$PORT_HOP" | tr ':' '-')
         local LISTEN_ADDR=":${_hop_cfg}"
-        if [ "$IPV6_ONLY" = "1" ]; then
+        if [ -n "${INGRESS_IP:-}" ] && is_local_ipv4 "$INGRESS_IP"; then
+            LISTEN_ADDR="${INGRESS_IP}:${_hop_cfg}"
+        elif [ "$IPV6_ONLY" = "1" ]; then
             echo -e "${YELLOW}纯 IPv6 机器，将监听 [::]:${_hop_cfg}${PLAIN}"
             LISTEN_ADDR="[::]:${_hop_cfg}"
         fi
     else
         local LISTEN_ADDR=":${LISTEN_PORT}"
-        if [ "$IPV6_ONLY" = "1" ]; then
+        if [ -n "${INGRESS_IP:-}" ] && is_local_ipv4 "$INGRESS_IP"; then
+            LISTEN_ADDR="${INGRESS_IP}:${LISTEN_PORT}"
+        elif [ "$IPV6_ONLY" = "1" ]; then
             echo -e "${YELLOW}纯 IPv6 机器，将监听 [::]:${LISTEN_PORT}${PLAIN}"
             LISTEN_ADDR="[::]:${LISTEN_PORT}"
         fi
@@ -1290,7 +1428,17 @@ install_hy2() {
     echo "$BW_UP"       > "$HY_META/bw_up"
     echo "$BW_DOWN"     > "$HY_META/bw_down"
     [ -n "$PUBLIC_IP"   ] && echo "$PUBLIC_IP"   > "$HY_META/public_ip"
-    [ -n "$PUBLIC_IPV6" ] && echo "$PUBLIC_IPV6" > "$HY_META/public_ipv6"
+    if [ -n "$PUBLIC_IPV6" ]; then
+        echo "$PUBLIC_IPV6" > "$HY_META/public_ipv6"
+    else
+        rm -f "$HY_META/public_ipv6"
+    fi
+    if [ -n "${INGRESS_IP:-}" ] && [ -n "${EGRESS_IP:-}" ]; then
+        echo "$INGRESS_IP" > "$HY_META/ingress_ip"
+        echo "$EGRESS_IP"  > "$HY_META/egress_ip"
+    else
+        rm -f "$HY_META/ingress_ip" "$HY_META/egress_ip"
+    fi
 
     if   [ "$INIT_SYS" = "systemd" ]; then setup_systemd_service
     elif [ "$INIT_SYS" = "openrc"  ]; then setup_openrc_service
@@ -1435,11 +1583,15 @@ read_config_vars() {
         | sed 's/.*password:[[:space:]]*//' | tr -d '"' | tr -d "'")
     SNI="amd.com"
 
+    INGRESS_IP=""
+    EGRESS_IP=""
     if [ -d "$HY_META" ]; then
         NAT_MODE=$(cat "$HY_META/nat_mode"       2>/dev/null); NAT_MODE=${NAT_MODE:-0}
         EXT_PORT=$(cat "$HY_META/ext_port"       2>/dev/null)
         PUBLIC_IP=$(cat "$HY_META/public_ip"     2>/dev/null)
         PUBLIC_IPV6=$(cat "$HY_META/public_ipv6" 2>/dev/null)
+        INGRESS_IP=$(cat "$HY_META/ingress_ip"   2>/dev/null || true)
+        EGRESS_IP=$(cat "$HY_META/egress_ip"     2>/dev/null || true)
         BW_UP=$(cat "$HY_META/bw_up"             2>/dev/null); BW_UP=${BW_UP:-50}
         BW_DOWN=$(cat "$HY_META/bw_down"         2>/dev/null); BW_DOWN=${BW_DOWN:-100}
         PORT_HOP=$(cat "$HY_META/port_hop"       2>/dev/null)
@@ -1447,10 +1599,15 @@ read_config_vars() {
 
     [[ -z "$EXT_PORT" ]] && EXT_PORT="$LISTEN_PORT"
     [[ -z "$NAT_MODE" ]] && NAT_MODE=0
+    [ -z "$INGRESS_IP" ] || is_valid_ipv4 "$INGRESS_IP" || INGRESS_IP=""
+    [ -z "$EGRESS_IP" ] || is_valid_ipv4 "$EGRESS_IP" || EGRESS_IP=""
 
     WARP_ACTIVE=0
     DEFAULT_EGRESS_IPV4=""
-    if detect_warp; then
+    if [ -n "${INGRESS_IP:-}" ]; then
+        PUBLIC_IP="$INGRESS_IP"
+        PUBLIC_IPV6=""
+    elif detect_warp; then
         WARP_ACTIVE=1
         local _native_ipv4 _default_ipv4
         _native_ipv4=$(get_native_public_ipv4 2>/dev/null || true)
@@ -1735,7 +1892,7 @@ show_config() {
     read_config_vars
 
     local _country _server_name
-    _country=$(get_country_code "$PUBLIC_IP" "$PUBLIC_IPV6")
+    _country=$(get_country_code "${EGRESS_IP:-$PUBLIC_IP}" "$PUBLIC_IPV6")
     _server_name=$(generate_server_name)
 
     echo -e ""
@@ -1743,8 +1900,13 @@ show_config() {
     echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
     echo -e "服务器名称: ${YELLOW}${_server_name}${PLAIN}"
     echo -e "国家/地区: ${YELLOW}${_country} / $(get_country_name "$_country")${PLAIN}"
-    [ -n "$PUBLIC_IP"   ] && echo -e "IPv4 地址 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
-    [ -n "$PUBLIC_IPV6" ] && echo -e "IPv6 地址 : ${YELLOW}${PUBLIC_IPV6}${PLAIN}"
+    if [ -n "${INGRESS_IP:-}" ] && [ -n "${EGRESS_IP:-}" ]; then
+        echo -e "入口 IPv4 : ${YELLOW}${INGRESS_IP}${PLAIN}（客户端连接）"
+        echo -e "出口绑定  : ${YELLOW}${EGRESS_IP}${PLAIN}（direct.bindIPv4）"
+    else
+        [ -n "$PUBLIC_IP"   ] && echo -e "IPv4 地址 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
+        [ -n "$PUBLIC_IPV6" ] && echo -e "IPv6 地址 : ${YELLOW}${PUBLIC_IPV6}${PLAIN}"
+    fi
     warn_streaming_egress
     if [ "$NAT_MODE" = "1" ] && [ "$EXT_PORT" != "$LISTEN_PORT" ]; then
         echo -e "监听端口 : ${YELLOW}${LISTEN_PORT}${PLAIN}  ${RED}← 本机监听${PLAIN}"
@@ -2399,7 +2561,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}    Hysteria2 Management Script v2.4.2${PLAIN}"
+        echo -e "${GREEN}    Hysteria2 Management Script v2.5.0${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"

@@ -372,4 +372,26 @@ curl() { return 1; }
 [ -z "$LAST_VERSION" ]
 )
 
+# ---------------------------------------------------------------------------
+# 双 IP 入出分离：Shadowsocks-Rust 监听入口 IP + outbound_bind_addr 绑定出口源 IP
+# ---------------------------------------------------------------------------
+(
+ip() {
+    case "$*" in
+        '-4 addr show') printf '    inet 203.0.113.20/26 scope global eth0\n    inet 198.51.100.30/27 scope global eth0\n' ;;
+        '-4 addr show scope global') printf '2: eth0:\n    inet 203.0.113.20/26 scope global eth0\n    inet 198.51.100.30/27 scope global eth0\n' ;;
+        *) return 1 ;;
+    esac
+}
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20; LISTEN_PORT=24447; EXT_PORT=24447; PASSWORD=testpass; METHOD=aes-256-gcm; PUBLIC_IP=198.51.100.30; PUBLIC_IPV6=""
+_write_config
+_save_meta
+grep -q '"server": "198.51.100.30"' "$SS_CONFIG"
+grep -q '"outbound_bind_addr": "203.0.113.20"' "$SS_CONFIG"
+[ "$(cat "$SS_META/ingress_ip")" = "198.51.100.30" ]
+[ "$(cat "$SS_META/egress_ip")" = "203.0.113.20" ]
+list_local_public_ipv4s | grep -qx '203.0.113.20 eth0'
+list_local_public_ipv4s | grep -qx '198.51.100.30 eth0'
+)
+
 echo 'Shadowsocks network validation passed.'
