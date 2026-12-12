@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.5.5"
+EXPECTED_VERSION="v2.5.6"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -238,7 +238,9 @@ grep -q 'net.ipv4.tcp_congestion_control = ${_cc}' ss.sh
 ! grep -q 'net.ipv4.tcp_fastopen = 3' ss.sh
 grep -q '\[ -s "\$_dest.tmp" \]' install.sh
 grep -q '全部脚本缓存刷新完成' install.sh
-grep -q '^SHORTCUT_BIN="/usr/local/bin/sb"' install.sh
+grep -q '^SHORTCUT_BIN="/usr/local/bin/px"' install.sh
+grep -q '^SHORTCUT_ALIAS_BIN="/usr/local/bin/sb"' install.sh
+grep -q 'ln -sf "$SHORTCUT_BIN" "$SHORTCUT_ALIAS_BIN"' install.sh
 grep -q '^make_temp_file()' install.sh
 grep -q '^install_shortcut_command()' install.sh
 grep -q '_tmp=$(make_temp_file)' install.sh
@@ -703,7 +705,7 @@ bash -n "$ui_tmp/ui.sh"
     [ "$(print_big_title | wc -l | tr -d ' ')" = 5 ]
     [ "$(print_big_title | grep -c '^ <T>.*</>$')" = 5 ]
     term_cols() { printf 50; }
-    [ "$(print_big_title)" = "  <T><B>SING-BOX</>" ]
+    [ "$(print_big_title)" = "  <T><B>PROXY SUITE</>" ]
     TITLE_COLOR='t'; PLAIN='p'; BOLD='b'
     # NO_COLOR 或输出被重定向：颜色全部清空，菜单退回原来的 [n] 文字；SB_ASCII=1 换成 ASCII 线框
     NO_COLOR=1 SB_ASCII=1 init_ui

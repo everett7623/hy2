@@ -1,6 +1,6 @@
 <div align="center">
 
-# Sing-box Multi-Protocol Tools
+# Proxy Suite
 
 **面向 Linux VPS 的零依赖多协议部署与运维套件**
 
@@ -17,9 +17,9 @@
 
 </div>
 
-> 当前版本：v2.5.5（2026-12-12） · 本次更新：多 IP 归属地查询新增 `ip-api.com` 单行 JSON 兜底并放宽超时，修复主 IP 偶发漏显示国家与 ASN 的问题；精简单机双 IP 部署向导与节点摘要提示语（去除双机“线路机/本机也”残留表述）。
+> 当前版本：v2.5.6（2026-12-12） · 本次更新：主菜单顶部大字标题与品牌标识统一焕新为 **`PROXY SUITE`**，新增全局快捷命令 `px`（保留 `sb` 兼容别名），同步清理菜单与副标题中的旧版 `Sing-box` 字样。
 
-![Sing-box Multi-Protocol Tools 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
+![Proxy Suite 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
 
 ---
 
@@ -31,10 +31,10 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/install.sh)
 ```
 
-首次运行会自动安装全局快捷命令，之后在终端直接输入：
+首次运行会自动安装全局快捷命令，之后在终端直接输入（同时保留 `sb` 兼容别名）：
 
 ```bash
-sb
+px
 ```
 
 > [!IMPORTANT]
@@ -91,7 +91,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/euservh
 
 | 维度 | 工程实现 |
 | --- | --- |
-| **统一仪表盘** | 单入口 `install.sh`（快捷命令 `sb`）汇总 OS / Kernel / BBR / 双栈网络与 8 项协议状态，自动适配 CJK 终端宽字符与 `NO_COLOR` |
+| **统一仪表盘** | 单入口 `install.sh`（快捷命令 `px`，兼容 `sb`）汇总 OS / Kernel / BBR / 双栈网络与 8 项协议状态，自动适配 CJK 终端宽字符与 `NO_COLOR` |
 | **一机双 IP 入出分离** | `landing.sh` 原生支持免隧道「单机双 IP」与出口防串流验真；5 个单机协议在检测到 ≥2 个公网 IPv4 时自动支持源地址绑定（单 IP 机器无感） |
 | **家宽双机中转** | 线路机一键 SSH 部署落地机，支持 WireGuard（UDP，推荐反向连接免家宽开端口）与 AnyTLS TCP（禁 UDP），两端自动校验与两阶段回滚 |
 | **Realm TCP 中转** | 落地机跑 sing-box 节点、线路机跑 `realm` 纯 TCP 透传转发，路径与 `landing.sh` 隔离 |
@@ -163,7 +163,7 @@ REALITY 目标仅用于握手伪装，不承载客户端后续下载流量。
 
 | 方式 | 入口路径 | 适用场景 | 额外优势 |
 | --- | --- | --- | --- |
-| **方式一（主力推荐）** | `sb` → `[1] 安装` → `[6] 家宽 / 落地中转` → **`[2] 单机双 IP`** | 主力科学上网节点（AnyTLS / VLESS REALITY） | 自带 `probe-in` 闭环出口验真（实测确认出口 `== 住宅 IP` 且 `!= CN2 IP`，防止 CN2 出口触发 Claude / ChatGPT 封控）、失败自动回滚、无 IPv6 出口自动拦截 AAAA 防泄漏 |
+| **方式一（主力推荐）** | `px` → `[1] 安装` → `[6] 家宽 / 落地中转` → **`[2] 单机双 IP`** | 主力科学上网节点（AnyTLS / VLESS REALITY） | 自带 `probe-in` 闭环出口验真（实测确认出口 `== 住宅 IP` 且 `!= CN2 IP`，防止 CN2 出口触发 Claude / ChatGPT 封控）、失败自动回滚、无 IPv6 出口自动拦截 AAAA 防泄漏 |
 | **方式二（全协议扩展）** | 直接安装 **VLESS / AnyTLS / HY2 / SS / HTTP-SOCKS** | 需要 Hysteria 2 跑 CN2 晚高峰，或给指纹浏览器开「CN2 进 + 住宅出」SOCKS5 | 单 IP 机器**完全无感**；仅当检测到本机 ≥2 个公网 IPv4 时自动提示启用入出分离 |
 
 ### 核心兼容性保证
@@ -195,7 +195,7 @@ REALITY 目标仅用于握手伪装，不承载客户端后续下载流量。
 
 ### 一键部署 4 步走
 
-在**线路机**运行 `sb` → `[1] 安装 / 重装协议` → `[6] 家宽 / 落地中转` → `1. 一键部署` → 选择 `[1] 双机中转`：
+在**线路机**运行 `px` → `[1] 安装 / 重装协议` → `[6] 家宽 / 落地中转` → `1. 一键部署` → 选择 `[1] 双机中转`：
 
 1. 选择节点协议（回车默认 AnyTLS）、隧道传输（回车默认 WireGuard）与连接方式（回车默认落地机主动连接）。
 2. 填写落地机公网 IP（或 DDNS 域名）、SSH 端口与用户名，输入一次落地机 SSH 密码（脚本不读取也不保存密码）。
@@ -252,7 +252,7 @@ REALITY 目标仅用于握手伪装，不承载客户端后续下载流量。
 - **Hysteria 2 零回源伪装**：`hy2.sh` 与 `euservhy2.sh` 默认 `masquerade.type: string`（静态 404），杜绝高频回源滥用告警；手动切换 `proxy` 且目标命中 Cloudflare CDN 时主动拦截提醒。
 - **VLESS REALITY 安全护栏**：`vless.sh`、`landing.sh`、`realm.sh` 均校验自定义 SNI 拦截 Cloudflare/CDN 域名，并启用 `"max_time_difference": "1m"`。
 - **HTTP/SOCKS 暴露控制**：`proxy.sh` 支持防火墙来源 IP/CIDR 白名单（firewalld / ufw / iptables）。
-- **一键安全与滥用自查**：`sb` → `系统检测 / BBR 优化` → `[4] 安全与滥用自查`，一键审计公网监听端口、统计外部 `ESTABLISHED` 活跃连接 Top 10、扫描无认证入站 / Cloudflare 回落 / 配置文件权限。
+- **一键安全与滥用自查**：`px` → `系统检测 / BBR 优化` → `[4] 安全与滥用自查`，一键审计公网监听端口、统计外部 `ESTABLISHED` 活跃连接 Top 10、扫描无认证入站 / Cloudflare 回落 / 配置文件权限。
 
 ### 运维边界与只读诊断
 
@@ -312,12 +312,12 @@ bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/landing
 <summary><strong>1. 运行后无法输入 / 首页大字标题错位、乱码或想关闭颜色</strong></summary>
 
 - 无法输入：请改用 `bash <(curl -fsSL URL)`，避免 `curl URL | sh`。
-- 宽字符终端兼容：`sb` 会自动检测终端字符宽度并回退 ASCII；也可手动指定：
+- 宽字符终端兼容：`px`（或 `sb`）会自动检测终端字符宽度并回退 ASCII；也可手动指定：
 
 ```bash
-SB_ASCII=1 sb   # 强制纯 ASCII 线框
-SB_ASCII=0 sb   # 强制 Unicode 大字标题
-NO_COLOR=1 sb   # 关闭全部 ANSI 颜色
+SB_ASCII=1 px   # 强制纯 ASCII 线框
+SB_ASCII=0 px   # 强制 Unicode 大字标题
+NO_COLOR=1 px   # 关闭全部 ANSI 颜色
 ```
 
 首页公网 IP 与地区缓存 30 分钟，主菜单按 `r` 可立即刷新。

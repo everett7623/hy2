@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Hysteria2 Management Script
-# 版本：v2.5.5
+# 版本：v2.5.6
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -2652,7 +2652,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}    Hysteria2 Management Script v2.5.5${PLAIN}"
+        echo -e "${GREEN}    Hysteria2 Management Script v2.5.6${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"

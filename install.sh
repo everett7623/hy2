@@ -1,8 +1,8 @@
 #!/bin/bash
 #====================================================================================
-# 项目：Sing-box Multi-Protocol Tools — 一键管理入口
+# 项目：Proxy Suite — 多协议一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.5.5
+# 版本：v2.5.6
 # GitHub  : https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -81,7 +81,8 @@ EUSERV_URL="${BASE_URL}/euservhy2.sh"
 BACKUP_DIR="/root/singbox-tools/backup"
 LAST_BACKUP_FILE=""
 SCRIPT_CACHE_DIR="/root/singbox-tools/scripts"
-SHORTCUT_BIN="/usr/local/bin/sb"
+SHORTCUT_BIN="/usr/local/bin/px"
+SHORTCUT_ALIAS_BIN="/usr/local/bin/sb"
 # 首页公网 IP / 地区的探测结果缓存：返回主菜单不再每次联网，过期或按 r 后重新探测。
 NET_CACHE_FILE="/root/singbox-tools/cache/netinfo"
 NET_CACHE_TTL=1800
@@ -131,7 +132,7 @@ CACHE_DIR="/root/singbox-tools/scripts"
 CACHE_FILE="${CACHE_DIR}/install.sh"
 
 if [ "$(id -u)" -ne 0 ]; then
-    echo "错误: 请以 root 权限运行 sb"
+    echo "错误: 请以 root 权限运行 px（或 sb）"
     exit 1
 fi
 
@@ -163,11 +164,12 @@ if [ -s "$CACHE_FILE" ] && bash -n "$CACHE_FILE" 2>/dev/null; then
     exit $?
 fi
 
-echo "[ERROR] 无法加载 Sing-box Multi-Protocol Tools，请检查网络或重新运行:"
+echo "[ERROR] 无法加载 Proxy Suite，请检查网络或重新运行:"
 echo "bash <(curl -fsSL https://raw.githubusercontent.com/everett7623/hy2/main/install.sh)"
 exit 1
 SB_EOF
     chmod +x "$SHORTCUT_BIN"
+    ln -sf "$SHORTCUT_BIN" "$SHORTCUT_ALIAS_BIN" 2>/dev/null || true
 }
 
 install_curl_if_missing() {
@@ -635,24 +637,24 @@ print_big_title() {
     local _i
     local -a _lines
     if [ "$(term_cols)" -lt 64 ]; then
-        printf '  %b%s%b\n' "${TITLE_COLOR}${BOLD}" "SING-BOX" "$PLAIN"
+        printf '  %b%s%b\n' "${TITLE_COLOR}${BOLD}" "PROXY SUITE" "$PLAIN"
         return 0
     fi
     if [ "$UI_ASCII" = "1" ]; then
         _lines=(
-            ' ____    ___   _   _    ____           ____     ___   __  __'
-            '/ ___|  |_ _| | \ | |  / ___|         | __ )   / _ \  \ \/ /'
-            '\___ \   | |  |  \| | | |  _   _____  |  _ \  | | | |  \  / '
-            ' ___) |  | |  | |\  | | |_| | |_____| | |_) | | |_| |  /  \ '
-            '|____/  |___| |_| \_|  \____|         |____/   \___/  /_/\_\'
+            ' ___  ___   ___  __  __ __  __   ___  _   _ ___ _____ ____ '
+            '| _ \| _ \ / _ \ \ \/ / \ \/ /  / __|| | | |_ _|_   _| ___|'
+            '|  _/|   /| | | | \  /   \  /   \__ \| | | || |  | | | _|  '
+            '| |  | |\ \| |_| |/  \    ||    ___) | |_| || |  | | | |___'
+            '|_|  |_| \_\\___//_/\_\   ||   |____/ \___/|___| |_| |_____|'
         )
     else
         _lines=(
-            '███████ ██ ███    ██  ██████        ██████   ██████  ██   ██'
-            '██      ██ ████   ██ ██             ██   ██ ██    ██  ██ ██ '
-            '███████ ██ ██ ██  ██ ██   ███ █████ ██████  ██    ██   ███  '
-            '     ██ ██ ██  ██ ██ ██    ██       ██   ██ ██    ██  ██ ██ '
-            '███████ ██ ██   ████  ██████        ██████   ██████  ██   ██'
+            '████  ████   ███  ██ ██ ██  ██    ████ ██ ██ ██ ██████ █████'
+            '██ ██ ██ ██ ██ ██  █ █  ██  ██   ██    ██ ██ ██   ██   ██   '
+            '████  ████  ██ ██   █    ████     ███  ██ ██ ██   ██   ████ '
+            '██    ██ ██ ██ ██  █ █    ██        ██ ██ ██ ██   ██   ██   '
+            '██    ██ ██  ███  ██ ██   ██     ████   ███  ██   ██   █████'
         )
     fi
     for _i in "${!_lines[@]}"; do
@@ -664,7 +666,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.5.5${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.5.6${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -1094,7 +1096,7 @@ enable_standard_bbr() {
 
     _sysctl_conf="/etc/sysctl.d/99-singbox-tools-bbr.conf"
     cat > "$_sysctl_conf" <<EOF
-# Sing-box Multi-Protocol Tools - 标准 BBR 优化
+# Proxy Suite - 标准 BBR 优化
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
 EOF
@@ -1263,7 +1265,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.5.5" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.5.6" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 
@@ -1639,7 +1641,7 @@ main_menu() {
         show_header
         show_status_summary
         echo -e "  ${YELLOW}${BOLD}主菜单${PLAIN}"
-        echo -e "  ${DIM}快捷命令: ${GREEN}sb${PLAIN}${DIM} 可直接打开本菜单 ${GLYPH_MID} 输入 r 刷新 IP 与地区${PLAIN}"
+        echo -e "  ${DIM}快捷命令: ${GREEN}px${PLAIN}${DIM} 可直接打开本菜单（兼容 sb） ${GLYPH_MID} 输入 r 刷新 IP 与地区${PLAIN}"
         echo ""
         echo -e "  ${YELLOW}${BOLD}部署与分享${PLAIN}"
         menu_item 1 "安装 / 重装协议" "八个协议，含家宽与 Realm"
@@ -1671,7 +1673,7 @@ main_menu() {
             9) uninstall_menu ;;
             0|q|quit|exit)
                 echo ""
-                echo -e "${DIM}感谢使用 Sing-box Multi-Protocol Tools，再见！${PLAIN}"
+                echo -e "${DIM}感谢使用 Proxy Suite，再见！${PLAIN}"
                 echo ""
                 exit 0
                 ;;

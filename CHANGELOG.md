@@ -4,6 +4,14 @@
 
 ---
 
+## v2.5.6 (2026-12-12)
+
+- **主菜单品牌与快捷命令焕新（`install.sh` / `landing.sh`）**：
+  - 主菜单顶部方块大字标题与窄屏标题由 `SING-BOX` 更换为 **`PROXY SUITE`**（保持 5 行纯 `█` 无阴影字体与 60 列对齐，同步更新 ASCII 兜底字形）。
+  - 退出提示语、脚本头与 `landing.sh` 副标题去除过时的 `Sing-box` / `sing-box WireGuard` 品牌表述（`landing.sh` 副标题改为「双机中转（WireGuard / TCP）· 单机双 IP 分流」）。
+  - 全局快捷命令升级为 **`px`**（`/usr/local/bin/px`），并通过软链接保留 **`sb`**（`/usr/local/bin/sb`）完全向后兼容。
+- 同步更新 `README.md`、`tests/validate_scripts.sh` 及全部脚本统一版本号至 v2.5.6。
+
 ## v2.5.5 (2026-12-12)
 
 - **修复主 IP 归属地与 ASN 偶发缺失（`landing.sh` / `anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh`）**：
