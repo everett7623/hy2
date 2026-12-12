@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.5.6"
+EXPECTED_VERSION="v2.5.7"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -199,7 +199,7 @@ grep -q '^system_tools_menu()' install.sh
 grep -q '开启标准 BBR + fq' install.sh
 grep -q 'nodeloc.com' install.sh
 ! grep -q 'seedloc.com' install.sh
-! grep -q 'vpsknow.com' install.sh
+grep -q 'vpsknow.com' install.sh
 ! grep -q 'everettlabs' install.sh
 grep -q '^confirm_action()' install.sh
 grep -q '^list_backup_archives()' install.sh

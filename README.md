@@ -17,7 +17,7 @@
 
 </div>
 
-> 当前版本：v2.5.6（2026-12-12） · 本次更新：主菜单顶部大字标题与品牌标识统一焕新为 **`PROXY SUITE`**，新增全局快捷命令 `px`（保留 `sb` 兼容别名），同步清理菜单与副标题中的旧版 `Sing-box` 字样。
+> 当前版本：v2.5.7（2026-12-12） · 本次更新：主菜单顶栏、各协议子菜单与文档新增推荐站点 [vpsknow.com](https://vpsknow.com)（VPS 测评）。
 
 ![Proxy Suite 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
 
@@ -419,6 +419,7 @@ git diff --check
 | 项目 | 链接 |
 | --- | --- |
 | GitHub | [everett7623/hy2](https://github.com/everett7623/hy2) |
+| VPS 测评 | [vpsknow.com](https://vpsknow.com) |
 | 推荐社区 | [nodeloc.com](https://nodeloc.com) |
 | 许可证 | [MIT](LICENSE) |
 

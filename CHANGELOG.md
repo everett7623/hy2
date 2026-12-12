@@ -4,6 +4,12 @@
 
 ---
 
+## v2.5.7 (2026-12-12)
+
+- **新增推荐站点 `vpsknow.com`（VPS 测评）**：
+  - 在 `install.sh` 主菜单顶栏（宽屏单行与窄屏折行布局）、各协议子菜单（`landing.sh` / `anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh` / `realm.sh`）、`README.md` 与 `docs/index.html` 中新增推荐站点 `vpsknow.com`。
+- 更新 `tests/validate_scripts.sh` 静态断言与全部脚本统一版本号至 v2.5.7。
+
 ## v2.5.6 (2026-12-12)
 
 - **主菜单品牌与快捷命令焕新（`install.sh` / `landing.sh`）**：
