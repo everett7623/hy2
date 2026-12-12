@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：AnyTLS Management Script
-# 版本：v2.5.4
+# 版本：v2.5.5
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -653,16 +653,26 @@ is_local_ipv4() {
 get_ipv4_label() {
     local _ip="$1" _json="" _cc="" _org="" _cn_name="" _route="普通"
     is_valid_ipv4 "$_ip" || return 1
-    _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
+    _json=$(curl -s --connect-timeout 3 --max-time 5 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
     if [ -n "$_json" ]; then
-        _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country"[[:space:]]*:/ { print $4; exit }')
-        _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+        _cc=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"country"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"country"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+        _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"org"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"org"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
     fi
     if [ -z "$_cc" ] && [ -z "$_org" ]; then
-        _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipapi.co/${_ip}/json/" 2>/dev/null || true)
+        _json=$(curl -s --connect-timeout 3 --max-time 5 "http://ip-api.com/json/${_ip}?fields=status,countryCode,as,isp" 2>/dev/null || true)
+        if [ -n "$_json" ] && printf '%s\n' "$_json" | grep -q '"status"[[:space:]]*:[[:space:]]*"success"'; then
+            _cc=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"countryCode"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"countryCode"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"as"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"as"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            if [ -z "$_org" ]; then
+                _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"isp"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"isp"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            fi
+        fi
+    fi
+    if [ -z "$_cc" ] && [ -z "$_org" ]; then
+        _json=$(curl -s --connect-timeout 3 --max-time 5 "https://ipapi.co/${_ip}/json/" 2>/dev/null || true)
         if [ -n "$_json" ]; then
-            _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country_code"[[:space:]]*:/ { print $4; exit }')
-            _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+            _cc=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"country_code"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"country_code"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"org"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"org"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
         fi
     fi
     _cc=$(printf '%s' "$_cc" | tr -cd 'A-Za-z' | tr '[:lower:]' '[:upper:]')
@@ -3129,7 +3139,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.5.4${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.5.5${PLAIN}"
         echo -e "  ${DIM}sing-box native AnyTLS inbound${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

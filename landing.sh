@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 版本：v2.5.4
+# 版本：v2.5.5
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -1154,16 +1154,26 @@ probe_ipv4_via_source() {
 get_ipv4_label() {
     local _ip="$1" _json="" _cc="" _org="" _cn_name="" _route="普通"
     is_valid_ipv4 "$_ip" || return 1
-    _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
+    _json=$(curl -s --connect-timeout 3 --max-time 5 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
     if [ -n "$_json" ]; then
-        _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country"[[:space:]]*:/ { print $4; exit }')
-        _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+        _cc=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"country"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"country"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+        _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"org"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"org"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
     fi
     if [ -z "$_cc" ] && [ -z "$_org" ]; then
-        _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipapi.co/${_ip}/json/" 2>/dev/null || true)
+        _json=$(curl -s --connect-timeout 3 --max-time 5 "http://ip-api.com/json/${_ip}?fields=status,countryCode,as,isp" 2>/dev/null || true)
+        if [ -n "$_json" ] && printf '%s\n' "$_json" | grep -q '"status"[[:space:]]*:[[:space:]]*"success"'; then
+            _cc=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"countryCode"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"countryCode"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"as"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"as"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            if [ -z "$_org" ]; then
+                _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"isp"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"isp"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            fi
+        fi
+    fi
+    if [ -z "$_cc" ] && [ -z "$_org" ]; then
+        _json=$(curl -s --connect-timeout 3 --max-time 5 "https://ipapi.co/${_ip}/json/" 2>/dev/null || true)
         if [ -n "$_json" ]; then
-            _cc=$(printf '%s\n' "$_json" | awk -F'"' '/"country_code"[[:space:]]*:/ { print $4; exit }')
-            _org=$(printf '%s\n' "$_json" | awk -F'"' '/"org"[[:space:]]*:/ { print $4; exit }')
+            _cc=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"country_code"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"country_code"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
+            _org=$(printf '%s\n' "$_json" | awk '{ if (match($0, /"org"[[:space:]]*:[[:space:]]*"[^"]*"/)) { s = substr($0, RSTART, RLENGTH); sub(/^.*"org"[[:space:]]*:[[:space:]]*"/, "", s); sub(/"$/, "", s); print s; exit } }')
         fi
     fi
     _cc=$(printf '%s' "$_cc" | tr -cd 'A-Za-z' | tr '[:lower:]' '[:upper:]')
@@ -3782,8 +3792,11 @@ configure_relay_node() {
 }
 
 configure_relay_anytls() {
-    local _default_sni
-    echo -e "\n${SKYBLUE}--- 线路机节点参数（AnyTLS）---${PLAIN}"
+    local _default_sni _hdr="线路机节点参数"
+    if [ "${DEPLOY_MODE:-}" = "dualip" ] || [ "${ROLE:-}" = "dualip" ]; then
+        _hdr="单机双 IP 节点参数"
+    fi
+    echo -e "\n${SKYBLUE}--- ${_hdr}（AnyTLS）---${PLAIN}"
     prompt_relay_port || return 1
     UUID=""; REALITY_PRIVATE_KEY=""; REALITY_PUBLIC_KEY=""; SHORT_ID=""; HANDSHAKE_PORT="443"
     ANYTLS_PASSWORD=$(generate_anytls_password) || { echo -e "${RED}生成连接密码失败${PLAIN}"; return 1; }
@@ -3799,7 +3812,11 @@ configure_relay_anytls() {
 }
 
 configure_relay_vless() {
-    echo -e "\n${SKYBLUE}--- 线路机节点参数（VLESS + REALITY + Vision）---${PLAIN}"
+    local _hdr="线路机节点参数"
+    if [ "${DEPLOY_MODE:-}" = "dualip" ] || [ "${ROLE:-}" = "dualip" ]; then
+        _hdr="单机双 IP 节点参数"
+    fi
+    echo -e "\n${SKYBLUE}--- ${_hdr}（VLESS + REALITY + Vision）---${PLAIN}"
     prompt_relay_port || return 1
     ANYTLS_PASSWORD=""
     UUID=$(generate_uuid) || { echo -e "${RED}生成 UUID 失败${PLAIN}"; return 1; }
@@ -4104,10 +4121,8 @@ print_deploy_intro() {
     echo -e "${SKYBLUE}===============================================${PLAIN}"
     echo -e "  双机模式：客户端 ──AnyTLS / VLESS──▶ ${BOLD}本机（线路机）${PLAIN} ══隧道══▶ ${BOLD}落地机${PLAIN} ──▶ 互联网"
     echo -e "  单机双IP：客户端 ──▶ ${BOLD}优化入口 IP（如 CN2）${PLAIN} ──源地址绑定──▶ ${BOLD}住宅/ISP 出口 IP${PLAIN} ──▶ 互联网"
-    echo -e "  ${DIM}双机模式只需在线路机操作：脚本会 SSH 登录落地机自动部署，并验证出口 IP。${PLAIN}"
-    echo -e "  ${DIM}单机双IP模式免隧道、免 SSH，不修改系统路由与 ip rule，失败会自动回滚。${PLAIN}"
-    echo -e "  ${DIM}隧道传输：WireGuard（UDP，推荐）或 TCP（禁 UDP 时用；落地机需放行 TCP）。${PLAIN}"
-    echo -e "  ${DIM}WireGuard 连接方式：1 落地机主动连接（推荐）/ 2 本机连接落地机。${PLAIN}"
+    echo -e "  ${DIM}双机模式：只需在线路机操作，脚本 SSH 自动部署落地机并验证出口 IP。${PLAIN}"
+    echo -e "  ${DIM}单机双IP：免隧道、免 SSH，不改系统路由与 ip rule，失败自动回滚。${PLAIN}"
     echo -e "${SKYBLUE}-----------------------------------------------${PLAIN}"
 }
 
@@ -4850,14 +4865,15 @@ show_config() {
         PUBLIC_IP="$INGRESS_IP"
         PUBLIC_IPV6=""
         _country=$(get_country_code "${EXIT_IPV4:-$EGRESS_IP}" "")
-        echo -e "\n${GREEN}家宽单机双 IP 节点（$(relay_protocol_label) | 同机入口 → 出口分离）${PLAIN}"
+        echo -e "\n${GREEN}家宽单机双 IP 节点（$(relay_protocol_label) | 入口 → 出口分离）${PLAIN}"
         echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
-        echo -e "入口 IPv4 : ${YELLOW}${INGRESS_IP}${PLAIN}（客户端连接此地址，如 CN2 优化线路）"
-        echo -e "本机监听  : ${YELLOW}${LISTEN_HOST}:${LISTEN_PORT}${PLAIN}"
-        if [ "$NAT_MODE" = "1" ] && [ "$EXT_PORT" != "$LISTEN_PORT" ]; then
-            echo -e "对外端口  : ${YELLOW}${EXT_PORT}${PLAIN}  ${RED}← 客户端连接此端口${PLAIN}"
-        else
-            echo -e "节点端口  : ${YELLOW}${EXT_PORT}${PLAIN}"
+        echo -e "入口地址  : ${YELLOW}${INGRESS_IP}:${EXT_PORT}${PLAIN}（客户端连接）"
+        if [ "$NAT_MODE" = "1" ] || [ "$LISTEN_HOST" != "$INGRESS_IP" ] || [ "$EXT_PORT" != "$LISTEN_PORT" ]; then
+            echo -e "本机监听  : ${YELLOW}${LISTEN_HOST}:${LISTEN_PORT}${PLAIN}"
+        fi
+        echo -e "落地出口  : ${YELLOW}${EXIT_IPV4:-$EGRESS_IP}${PLAIN}（${_country} / $(get_country_name "$_country")，网站看到的 IP）"
+        if [ -n "$EXIT_IPV4" ] && [ "$EXIT_IPV4" != "$EGRESS_IP" ]; then
+            echo -e "绑定源 IP : ${YELLOW}${EGRESS_IP}${PLAIN}"
         fi
         if [ "$NODE_PROTO" = "anytls" ]; then
             echo -e "TLS SNI   : ${YELLOW}${SERVER_NAME}${PLAIN}（自签证书，链接带 insecure=1）"
@@ -4866,9 +4882,6 @@ show_config() {
         else
             echo -e "伪装 SNI  : ${YELLOW}${SERVER_NAME}:${HANDSHAKE_PORT}${PLAIN}"
         fi
-        echo -e "绑定源 IP : ${YELLOW}${EGRESS_IP}${PLAIN}（inet4_bind_address，不依赖网卡名）"
-        echo -e "落地出口  : ${YELLOW}${EXIT_IPV4:-$EGRESS_IP}${PLAIN}（${_country} / $(get_country_name "$_country")）"
-        echo -e "${DIM}客户端连接入口 IP（${INGRESS_IP}），网站看到的是出口 IP（${EXIT_IPV4:-$EGRESS_IP}）。${PLAIN}"
         if [ "$NODE_PROTO" = "anytls" ]; then
             echo -e "${DIM}证书校验：Mihomo / Surfboard / Loon 配置已固定证书指纹；URI 带 insecure=1，v2rayN 需按下面的步骤固定证书。${PLAIN}"
             if [ "$_mode" = "all" ]; then
@@ -5380,11 +5393,14 @@ relay_auto_update_enabled() {
 # 拿不到 sing-box 的修复（例如 AnyTLS 会话卡死要 1.12.10 才修复）。
 # 升级走 upgrade_core：先用新核心校验 /etc/sing-box 下的全部配置，重启失败自动回滚。
 prompt_relay_auto_update() {
-    local _input
+    local _input _ask="本机也开启每周自动更新 sing-box（推荐）？[Y/n，0 返回上一级]: "
+    if [ "${DEPLOY_MODE:-}" = "dualip" ] || [ "${ROLE:-}" = "dualip" ]; then
+        _ask="开启每周自动更新 sing-box（推荐）？[Y/n，0 返回上一级]: "
+    fi
     if relay_auto_update_enabled; then
         read -r -p "本机已开启每周自动更新 sing-box，保留？[Y/n，0 返回上一级]: " _input
     else
-        read -r -p "本机也开启每周自动更新 sing-box（推荐）？[Y/n，0 返回上一级]: " _input
+        read -r -p "$_ask" _input
     fi
     case "$_input" in
         0|q|Q) return 2 ;;
@@ -5760,7 +5776,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.5.4${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.5.5${PLAIN}"
         echo -e "  ${DIM}线路机 + 落地机 / 家宽机（sing-box WireGuard）${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

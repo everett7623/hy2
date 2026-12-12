@@ -4,6 +4,16 @@
 
 ---
 
+## v2.5.5 (2026-12-12)
+
+- **修复主 IP 归属地与 ASN 偶发缺失（`landing.sh` / `anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh`）**：
+  - `get_ipv4_label` 增加 `ip-api.com`（HTTP）作为第二级兜底，超时由 `2s/3s` 放宽至 `3s/5s`，并将 JSON 提取改用 POSIX `awk match()` 同时兼容单行与多行返回，解决首包 DNS 冷启动或接口限频导致主 IP 漏显国家与运营商的问题。
+- **优化单机双 IP 全流程提示语（`landing.sh`）**：
+  - 精简部署开场说明（移除仅属于双机隧道的 WireGuard/TCP 细节，留待选 `[1]` 后展示）。
+  - 单机双 IP 模式下自动更新提示改为「开启每周自动更新 sing-box（推荐）？」、参数标题改为「单机双 IP 节点参数」，去除双机残留的「本机也」「线路机」字样。
+  - 精简节点详情摘要：合并重复项为 `入口地址 : <IP>:<端口>（客户端连接）` 与 `落地出口 : <IP>（国家，网站看到的 IP）`。
+- 补充 `validate_landing.sh` 单行 JSON 兜底断言，统一版本号升级到 v2.5.5。
+
 ## v2.5.4 (2026-12-12)
 
 - **多 IP 标签统一精简（`landing.sh` / `anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh`）**：

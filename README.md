@@ -17,7 +17,7 @@
 
 </div>
 
-> 当前版本：v2.5.4（2026-12-12） · 本次更新：多 IP 列表统一精简为 `[国家 · 主IP · 推荐出口（ISP）]` 与 `[国家 · 副IP · 推荐入口（优化/普通）]`，自动识别 CN2/CMIN2/9929/CTG 等优化线路并区分优化/普通入口，一眼看懂主副 IP 用途。
+> 当前版本：v2.5.5（2026-12-12） · 本次更新：多 IP 归属地查询新增 `ip-api.com` 单行 JSON 兜底并放宽超时，修复主 IP 偶发漏显示国家与 ASN 的问题；精简单机双 IP 部署向导与节点摘要提示语（去除双机“线路机/本机也”残留表述）。
 
 ![Sing-box Multi-Protocol Tools 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
 
