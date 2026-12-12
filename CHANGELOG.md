@@ -4,6 +4,13 @@
 
 ---
 
+## v2.5.4 (2026-12-12)
+
+- **多 IP 标签统一精简（`landing.sh` / `anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh`）**：
+  - 将每枚 IP 的角色与归属地合并为直观短标签：`[<国家> · 主IP · 推荐出口（ISP）]` 与 `[<国家> · 副IP · 推荐入口（优化）]` / `[<国家> · 副IP · 推荐入口（普通）]`，后附弱化显示的 ASN/运营商信息。
+  - 自动识别 CN/CN2/CTGNet/CMIN2/CMI/9929/CUG 及主流优化 ASN 标记为「优化」，其余标记为「普通」。
+- 更新 `validate_landing.sh` 回归断言（覆盖韩国主 IP、中国 CN2 优化副 IP、日本普通副 IP），统一版本号升级到 v2.5.4。
+
 ## v2.5.3 (2026-12-12)
 
 - **多 IP 选择界面小白友好化升级（`landing.sh` / `anytls.sh` / `vless.sh` / `proxy.sh` / `hy2.sh` / `ss.sh`）**：

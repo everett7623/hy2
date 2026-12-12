@@ -1166,16 +1166,18 @@ printf '%s\n' "$_dual_out" | grep -q '家宽单机双 IP 节点'
 printf '%s\n' "$_dual_out" | grep -qF "@198.51.100.30:34567"
 ( ! printf '%s\n' "$_dual_out" | grep -qF "@203.0.113.20:34567" )
 
-# IP 归属地与 ASN/运营商识别标签（ipinfo JSON 提取并清理控制字符）
+# IP 归属地与 ASN/运营商识别标签（ipinfo JSON 提取并输出 "<国家>|<运营商>|<优化|普通>"）
 curl() {
     case "$*" in
         *'ipinfo.io/203.0.113.20/json'*) printf '{\n  "ip": "203.0.113.20",\n  "country": "KR",\n  "org": "AS9848 Sejong Telecom"\n}\n' ;;
         *'ipinfo.io/198.51.100.30/json'*) printf '{\n  "ip": "198.51.100.30",\n  "country": "CN",\n  "org": "AS138415 China Telecom CN2"\n}\n' ;;
+        *'ipinfo.io/198.51.100.40/json'*) printf '{\n  "ip": "198.51.100.40",\n  "country": "JP",\n  "org": "AS2516 KDDI"\n}\n' ;;
         *) return 1 ;;
     esac
 }
-[ "$(get_ipv4_label 203.0.113.20)" = "韩国 (KR) · AS9848 Sejong Telecom" ]
-[ "$(get_ipv4_label 198.51.100.30)" = "中国/优化线路 (CN) · AS138415 China Telecom CN2" ]
+[ "$(get_ipv4_label 203.0.113.20)" = "韩国|AS9848 Sejong Telecom|普通" ]
+[ "$(get_ipv4_label 198.51.100.30)" = "中国|AS138415 China Telecom CN2|优化" ]
+[ "$(get_ipv4_label 198.51.100.40)" = "日本|AS2516 KDDI|普通" ]
 
 # 部署向导层级返回（输入 0 返回上一级，退出码为 2）
 set +e

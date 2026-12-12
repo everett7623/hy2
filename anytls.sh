@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：AnyTLS Management Script
-# 版本：v2.5.3
+# 版本：v2.5.4
 # GitHub: https://github.com/everett7623/hy2
 # 推荐社区: https://nodeloc.com
 # 更新日期: 2026-12-12
@@ -651,7 +651,7 @@ is_local_ipv4() {
 }
 
 get_ipv4_label() {
-    local _ip="$1" _json="" _cc="" _org="" _cn_name="" _label=""
+    local _ip="$1" _json="" _cc="" _org="" _cn_name="" _route="普通"
     is_valid_ipv4 "$_ip" || return 1
     _json=$(curl -s --connect-timeout 2 --max-time 3 "https://ipinfo.io/${_ip}/json" 2>/dev/null || true)
     if [ -n "$_json" ]; then
@@ -666,32 +666,30 @@ get_ipv4_label() {
         fi
     fi
     _cc=$(printf '%s' "$_cc" | tr -cd 'A-Za-z' | tr '[:lower:]' '[:upper:]')
-    _org=$(printf '%s' "$_org" | tr -cd ' -~' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-42)
+    _org=$(printf '%s' "$_org" | tr -cd ' -~' | tr '|' ' ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-40)
     case "$_cc" in
-        CN) _cn_name="中国/优化线路 (CN)" ;;
-        KR) _cn_name="韩国 (KR)" ;;
-        JP) _cn_name="日本 (JP)" ;;
-        HK) _cn_name="香港 (HK)" ;;
-        TW) _cn_name="台湾 (TW)" ;;
-        SG) _cn_name="新加坡 (SG)" ;;
-        US) _cn_name="美国 (US)" ;;
-        GB) _cn_name="英国 (GB)" ;;
-        DE) _cn_name="德国 (DE)" ;;
-        FR) _cn_name="法国 (FR)" ;;
-        NL) _cn_name="荷兰 (NL)" ;;
-        CA) _cn_name="加拿大 (CA)" ;;
-        AU) _cn_name="澳大利亚 (AU)" ;;
+        CN) _cn_name="中国" ;;
+        KR) _cn_name="韩国" ;;
+        JP) _cn_name="日本" ;;
+        HK) _cn_name="香港" ;;
+        TW) _cn_name="台湾" ;;
+        SG) _cn_name="新加坡" ;;
+        US) _cn_name="美国" ;;
+        GB) _cn_name="英国" ;;
+        DE) _cn_name="德国" ;;
+        FR) _cn_name="法国" ;;
+        NL) _cn_name="荷兰" ;;
+        CA) _cn_name="加拿大" ;;
+        AU) _cn_name="澳大利亚" ;;
         "") _cn_name="" ;;
         *)  _cn_name="$_cc" ;;
     esac
-    if [ -n "$_cn_name" ] && [ -n "$_org" ]; then
-        _label="${_cn_name} · ${_org}"
-    elif [ -n "$_org" ]; then
-        _label="$_org"
-    elif [ -n "$_cn_name" ]; then
-        _label="$_cn_name"
+    if [ "$_cc" = "CN" ] || printf '%s\n' "$_org" | grep -qiE 'CN2|CTGNet|CTG|CMIN2|CMI|9929|CUG|China Telecom|China Unicom|China Mobile|AS4809|AS138415|AS4134|AS9929|AS10099|AS58807|AS58453|AS23764'; then
+        _route="优化"
     fi
-    [ -n "$_label" ] && printf '%s' "$_label"
+    if [ -n "$_cn_name" ] || [ -n "$_org" ]; then
+        printf '%s|%s|%s' "$_cn_name" "$_org" "$_route"
+    fi
 }
 
 # 仅当本机检测到 >=2 个公网 IPv4 时询问是否启用双 IP 入出分离（单 IP 机器无任何额外提示）。
@@ -726,16 +724,23 @@ EOF
     fi
     _i=0
     while [ "$_i" -lt "${#_ips[@]}" ]; do
-        local _idx=$((_i + 1)) _role_tag="" _lbl_text="" _ip_note=""
-        if [ "$_idx" = "$_def_out" ]; then
-            _role_tag="  ${GREEN}${BOLD}【推荐作出口·访问网站】${PLAIN}"
-            _ip_note="（系统默认主IP）"
-        elif [ "$_idx" = "$_def_in" ]; then
-            _role_tag="  ${YELLOW}${BOLD}【推荐作入口·设备连接】${PLAIN}"
-            _ip_note="（副IP）"
+        local _idx=$((_i + 1)) _cn="" _org="" _route="普通" _prefix="" _tag="" _org_text=""
+        if [ -n "${_labels[$_i]}" ]; then
+            IFS='|' read -r _cn _org _route <<EOF
+${_labels[$_i]}
+EOF
         fi
-        [ -n "${_labels[$_i]}" ] && _lbl_text="  ${SKYBLUE}${_labels[$_i]}${PLAIN}"
-        echo -e "  ${_idx}) ${_ips[$_i]} (${_ifaces[$_i]})${_role_tag}${_lbl_text}${DIM}${_ip_note}${PLAIN}"
+        [ -n "$_route" ] || _route="普通"
+        [ -n "$_cn" ] && _prefix="${_cn} · "
+        if [ "$_idx" = "$_def_out" ]; then
+            _tag="  ${GREEN}${BOLD}[${_prefix}主IP · 推荐出口（ISP）]${PLAIN}"
+        elif [ "$_idx" = "$_def_in" ]; then
+            _tag="  ${YELLOW}${BOLD}[${_prefix}副IP · 推荐入口（${_route}）]${PLAIN}"
+        elif [ -n "$_cn" ]; then
+            _tag="  ${SKYBLUE}[${_cn} · 副IP]${PLAIN}"
+        fi
+        [ -n "$_org" ] && _org_text="  ${DIM}${_org}${PLAIN}"
+        echo -e "  ${_idx}) ${_ips[$_i]} (${_ifaces[$_i]})${_tag}${_org_text}"
         _i=$((_i + 1))
     done
 
@@ -3124,7 +3129,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.5.3${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.5.4${PLAIN}"
         echo -e "  ${DIM}sing-box native AnyTLS inbound${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
