@@ -492,15 +492,23 @@ grep -qF 'reject(127.0.0.0/8)' "$HY_CONFIG"
 grep -qF 'reject(all, udp/6881-6889)' "$HY_CONFIG"
 ( ! grep -q '^  geoip:' "$HY_CONFIG" )
 
-# 放齐 geoip.dat + geosite.dat 后输出完整 CN / 广告拦截
+# 放齐 geoip.dat + geosite.dat 与白名单后：私有 IP 优先拒绝 → 白名单优先放行 → 黑名单/广告/CN 拒绝
+ALLOW_DOMAINS_FILE="$BLOCK_POLICY_DIR/allow-domains.txt"
+printf '1vps.top\n' > "$ALLOW_DOMAINS_FILE"
 printf 'dummy' > "$HY2_RULES_DIR/geoip.dat"
 printf 'dummy' > "$HY2_RULES_DIR/geosite.dat"
 write_hy2_config '198.51.100.30:24446'
 grep -qF "  geoip: ${HY2_RULES_DIR}/geoip.dat" "$HY_CONFIG"
 grep -qF "  geosite: ${HY2_RULES_DIR}/geosite.dat" "$HY_CONFIG"
+grep -qF 'direct(suffix:1vps.top)' "$HY_CONFIG"
 grep -qF 'reject(geosite:cn)' "$HY_CONFIG"
 grep -qF 'reject(geoip:cn)' "$HY_CONFIG"
 grep -qF 'reject(geosite:category-ads-all)' "$HY_CONFIG"
+_ln_priv=$(grep -nF 'reject(127.0.0.0/8)' "$HY_CONFIG" | head -1 | cut -d: -f1)
+_ln_allow=$(grep -nF 'direct(suffix:1vps.top)' "$HY_CONFIG" | head -1 | cut -d: -f1)
+_ln_block=$(grep -nF 'reject(suffix:baidu.com)' "$HY_CONFIG" | head -1 | cut -d: -f1)
+[ "$_ln_priv" -lt "$_ln_allow" ]
+[ "$_ln_allow" -lt "$_ln_block" ]
 )
 
 echo 'Hysteria 2 network validation passed.'

@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.6.2"
+EXPECTED_VERSION="v2.6.3"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -684,6 +684,7 @@ grep -q 'r|R) load_net_info 1 ;;' install.sh
 [ "$(grep -c '^    local MENU_KEY_WIDTH=2$' install.sh)" -eq 4 ]
 # 服务端拦截 / 屏蔽管理（Sing-box 全家桶 + Hysteria 2）
 grep -q '^block_policy_menu()' install.sh
+grep -q '^manage_allow_domains()' install.sh
 grep -q '^normalize_block_domain()' install.sh
 for _bs in anytls.sh vless.sh proxy.sh landing.sh hy2.sh; do
     grep -q 'apply-block) apply_block_policy ;;' "$_bs"

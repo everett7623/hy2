@@ -2,7 +2,7 @@
 #====================================================================================
 # 项目：Proxy Suite — 多协议一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.6.2
+# 版本：v2.6.3
 # GitHub  : https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -90,6 +90,7 @@ NET_INFO_LOADED=0
 BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
 BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
 BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+ALLOW_DOMAINS_FILE="${ALLOW_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/allow-domains.txt}"
 SING_BOX_RULES_DIR="${SING_BOX_RULES_DIR:-/etc/sing-box/rules}"
 HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
 RULES_AUTO_UPDATE_SCRIPT="${RULES_AUTO_UPDATE_SCRIPT:-/usr/local/bin/proxy-suite-update-rules.sh}"
@@ -673,7 +674,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.2${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.3${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -1273,7 +1274,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.6.2" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.6.3" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 
@@ -1661,7 +1662,7 @@ normalize_block_domain() {
 }
 
 read_block_policy() {
-    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_COUNT=0
+    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_COUNT=0; ALLOW_DOMAINS_COUNT=0
     local _k _v _line _d
     if [ -f "$BLOCK_POLICY_FILE" ]; then
         while IFS='=' read -r _k _v || [ -n "$_k" ]; do
@@ -1678,6 +1679,12 @@ read_block_policy() {
             _d=$(normalize_block_domain "$_line" 2>/dev/null || true)
             [ -n "$_d" ] && BLOCK_DOMAINS_COUNT=$((BLOCK_DOMAINS_COUNT + 1))
         done < "$BLOCK_DOMAINS_FILE"
+    fi
+    if [ -f "$ALLOW_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(normalize_block_domain "$_line" 2>/dev/null || true)
+            [ -n "$_d" ] && ALLOW_DOMAINS_COUNT=$((ALLOW_DOMAINS_COUNT + 1))
+        done < "$ALLOW_DOMAINS_FILE"
     fi
 }
 
@@ -1944,45 +1951,61 @@ apply_block_to_all_protocols() {
     fi
 }
 
-manage_block_domains() {
-    local _changed=0
+manage_domain_list() {
+    local _mode="$1" _file _title _desc _list_hdr _add_prompt _clear_label
+    if [ "$_mode" = "allow" ]; then
+        _file="$ALLOW_DOMAINS_FILE"
+        _title="自定义域名白名单（优先放行）"
+        _desc="优先于「屏蔽中国大陆 / 广告 / 黑名单」直接从本机/落地出口放行（仍受内网防扫描保护）。"
+        _list_hdr="当前优先放行域名"
+        _add_prompt="请输入要优先放行的域名（多个用空格或逗号分隔，0 取消）: "
+        _clear_label="清空自定义白名单"
+    else
+        _file="$BLOCK_DOMAINS_FILE"
+        _title="自定义域名黑名单（服务端拒绝）"
+        _desc="按域名后缀匹配（如填 baidu.com 会同时拒绝 *.baidu.com），增删后立即热同步生效。"
+        _list_hdr="当前已屏蔽域名"
+        _add_prompt="请输入要屏蔽的域名（多个用空格或逗号分隔，0 取消）: "
+        _clear_label="清空自定义黑名单"
+    fi
     while true; do
         show_header
-        echo -e "  ${WHITE}${BOLD}自定义域名黑名单${PLAIN}"
-        echo -e "  ${DIM}按域名后缀匹配（如填 baidu.com 会同时拦截 *.baidu.com），sing-box 与 Hysteria 2 共用。${PLAIN}"
+        echo -e "  ${WHITE}${BOLD}${_title}${PLAIN}"
+        echo -e "  ${DIM}${_desc}${PLAIN}"
+        echo -e "  ${DIM}提示：测试拦截/放行请将客户端切到「全局模式 / Global」，规则模式命中直连不会经过本机 VPS。${PLAIN}"
         echo ""
         local -a _domains=()
         local _line _d _i=0
-        if [ -f "$BLOCK_DOMAINS_FILE" ]; then
+        if [ -f "$_file" ]; then
             while IFS= read -r _line || [ -n "$_line" ]; do
                 _d=$(normalize_block_domain "$_line" 2>/dev/null || true)
                 [ -n "$_d" ] && _domains+=("$_d")
-            done < "$BLOCK_DOMAINS_FILE"
+            done < "$_file"
         fi
         if [ "${#_domains[@]}" -eq 0 ]; then
             echo -e "  ${DIM}当前列表为空${PLAIN}"
         else
-            echo -e "  ${YELLOW}当前已屏蔽域名（共 ${#_domains[@]} 条）：${PLAIN}"
+            echo -e "  ${YELLOW}${_list_hdr}（共 ${#_domains[@]} 条）：${PLAIN}"
             while [ "$_i" -lt "${#_domains[@]}" ]; do
                 echo -e "    $((_i + 1)). ${_domains[$_i]}"
                 _i=$((_i + 1))
             done
         fi
         echo ""
-        menu_item 1 "添加域名" "支持空格或逗号分隔多个域名"
-        menu_item 2 "删除域名" "输入编号或域名"
-        menu_item 3 "清空自定义黑名单"
+        menu_item 1 "添加域名" "支持空格或逗号分隔多个，添加后立即生效"
+        menu_item 2 "删除域名" "输入编号或域名，删除后立即生效"
+        menu_item 3 "${_clear_label}"
         menu_item 0 "返回上一级"
         echo ""
         read -r -p "  请选择 [0-3]: " _dopt
         case "$_dopt" in
             1)
                 local _raw_in _tok _norm _added=0 _tmp_f
-                read -r -p "  请输入要屏蔽的域名（多个用空格或逗号分隔，0 取消）: " _raw_in
+                read -r -p "  ${_add_prompt}" _raw_in
                 case "$_raw_in" in ""|0|q|Q) continue ;; esac
                 mkdir -p "$BLOCK_POLICY_DIR"
-                _tmp_f=$(mktemp "${BLOCK_DOMAINS_FILE}.new.XXXXXX" 2>/dev/null) || continue
-                [ -f "$BLOCK_DOMAINS_FILE" ] && cp -f "$BLOCK_DOMAINS_FILE" "$_tmp_f"
+                _tmp_f=$(mktemp "${_file}.new.XXXXXX" 2>/dev/null) || continue
+                [ -f "$_file" ] && cp -f "$_file" "$_tmp_f"
                 for _tok in $(printf '%s' "$_raw_in" | tr ',;' '  '); do
                     _norm=$(normalize_block_domain "$_tok" 2>/dev/null || true)
                     if [ -z "$_norm" ]; then
@@ -1997,13 +2020,15 @@ manage_block_domains() {
                     _added=$((_added + 1))
                 done
                 if [ "$_added" -gt 0 ]; then
-                    chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$BLOCK_DOMAINS_FILE"
-                    _changed=1
-                    echo -e "  ${GREEN}已新增 ${_added} 条域名${PLAIN}"
+                    chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$_file"
+                    echo -e "  ${GREEN}已新增 ${_added} 条域名，正在立即同步到已安装协议...${PLAIN}"
+                    read_block_policy
+                    apply_block_to_all_protocols
+                    pause_return
                 else
                     rm -f "$_tmp_f"
+                    sleep 1
                 fi
-                sleep 1
                 ;;
             2)
                 [ "${#_domains[@]}" -eq 0 ] && { echo -e "  ${YELLOW}列表为空${PLAIN}"; sleep 1; continue; }
@@ -2018,31 +2043,29 @@ manage_block_domains() {
                 if [ -z "$_del_target" ]; then
                     echo -e "  ${RED}未匹配到有效编号或域名${PLAIN}"; sleep 1; continue
                 fi
-                _tmp_f=$(mktemp "${BLOCK_DOMAINS_FILE}.new.XXXXXX" 2>/dev/null) || continue
-                grep -vxF "$_del_target" "$BLOCK_DOMAINS_FILE" > "$_tmp_f" 2>/dev/null || true
-                chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$BLOCK_DOMAINS_FILE"
-                _changed=1
-                echo -e "  ${GREEN}已移除: ${_del_target}${PLAIN}"
-                sleep 1
+                _tmp_f=$(mktemp "${_file}.new.XXXXXX" 2>/dev/null) || continue
+                grep -vxF "$_del_target" "$_file" > "$_tmp_f" 2>/dev/null || true
+                chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$_file"
+                echo -e "  ${GREEN}已移除: ${_del_target}，正在立即同步到已安装协议...${PLAIN}"
+                read_block_policy
+                apply_block_to_all_protocols
+                pause_return
                 ;;
             3)
-                rm -f "$BLOCK_DOMAINS_FILE"
-                _changed=1
-                echo -e "  ${GREEN}已清空自定义域名黑名单${PLAIN}"
-                sleep 1
+                rm -f "$_file"
+                echo -e "  ${GREEN}已清空，正在立即同步到已安装协议...${PLAIN}"
+                read_block_policy
+                apply_block_to_all_protocols
+                pause_return
                 ;;
-            0|q|Q)
-                if [ "$_changed" = "1" ]; then
-                    read_block_policy
-                    apply_block_to_all_protocols
-                    pause_return
-                fi
-                return 0
-                ;;
+            0|q|Q) return 0 ;;
             *) echo -e "  ${RED}无效选项${PLAIN}"; sleep 1 ;;
         esac
     done
 }
+
+manage_block_domains() { manage_domain_list block; }
+manage_allow_domains() { manage_domain_list allow; }
 
 block_toggle_chip() {
     if [ "$1" = "1" ]; then
@@ -2070,7 +2093,7 @@ block_rules_status_line() {
     if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -qF "$RULES_AUTO_UPDATE_SCRIPT"; then
         _cron_txt="${GREEN}每周一 03:47 自动更新${PLAIN}"
     elif [ "$BLOCK_CN" = "1" ] || [ "$BLOCK_ADS" = "1" ]; then
-        _cron_txt="${YELLOW}未检测到 crontab（可手动点 [7] 更新）${PLAIN}"
+        _cron_txt="${YELLOW}未检测到 crontab（可手动点 [8] 更新）${PLAIN}"
     else
         _cron_txt="${DIM}未启用（开启 CN/广告屏蔽后自动注册）${PLAIN}"
     fi
@@ -2093,20 +2116,22 @@ block_policy_menu() {
         echo -e "    BT / PT 种子下载  : $(block_toggle_chip "$BLOCK_BT")    ${DIM}防 DMCA / 版权投诉封机${PLAIN}"
         echo -e "    内网 / 私有 IP    : $(block_toggle_chip "$BLOCK_PRIVATE")    ${DIM}防扫描宿主机与云 Metadata${PLAIN}"
         echo -e "    广告与追踪域名    : $(block_toggle_chip "$BLOCK_ADS")    ${DIM}geosite-category-ads-all${PLAIN}"
-        echo -e "    自定义域名黑名单  : ${WHITE}${BLOCK_DOMAINS_COUNT} 条${PLAIN}"
+        echo -e "    自定义域名黑名单  : ${WHITE}${BLOCK_DOMAINS_COUNT} 条${PLAIN}    ${DIM}经节点访问时服务端直接拒绝${PLAIN}"
+        echo -e "    自定义域名白名单  : ${WHITE}${ALLOW_DOMAINS_COUNT} 条${PLAIN}    ${DIM}优先于以上屏蔽规则放行走出口${PLAIN}"
         block_rules_status_line
         echo ""
         menu_item 1 "切换：屏蔽中国大陆域名 + IP" "geosite-cn + geoip-cn 双重拦截"
         menu_item 2 "切换：屏蔽 BT / PT 种子下载" "sing-box 协议嗅探 + HY2 BT 端口"
         menu_item 3 "切换：屏蔽内网 / 私有 IP" "拦截 127/10/172.16/192.168/169.254"
         menu_item 4 "切换：屏蔽广告与追踪域名" "geosite-category-ads-all"
-        menu_item 5 "管理自定义域名黑名单" "当前 ${BLOCK_DOMAINS_COUNT} 条"
-        menu_item 6 "立即同步到全部已装协议" "校验配置并热重启，失败自动回滚"
-        menu_item 7 "更新本地规则库（.srs / .dat）" "多源下载并校验，失败保留旧版"
-        menu_item 8 "一键全部关闭并恢复直连"
+        menu_item 5 "管理自定义域名黑名单" "当前 ${BLOCK_DOMAINS_COUNT} 条 · 增删即时生效"
+        menu_item 6 "管理自定义域名白名单" "当前 ${ALLOW_DOMAINS_COUNT} 条 · 优先放行"
+        menu_item 7 "立即同步到全部已装协议" "校验配置并热重启，失败自动回滚"
+        menu_item 8 "更新本地规则库（.srs / .dat）" "多源下载并校验，失败保留旧版"
+        menu_item 9 "一键全部关闭并恢复直连"
         menu_item 0 "返回主菜单"
         echo ""
-        read -r -p "  请选择 [0-8]: " _bopt
+        read -r -p "  请选择 [0-9]: " _bopt
         case "$_bopt" in
             1)
                 local _prev="$BLOCK_CN"
@@ -2143,7 +2168,8 @@ block_policy_menu() {
                 pause_return
                 ;;
             5) manage_block_domains ;;
-            6)
+            6) manage_allow_domains ;;
+            7)
                 if ! ensure_block_rules 0; then
                     echo -e "  ${YELLOW}[WARN] 部分规则文件未就绪，将按已存在的本地规则同步${PLAIN}"
                 fi
@@ -2151,7 +2177,7 @@ block_policy_menu() {
                 apply_block_to_all_protocols
                 pause_return
                 ;;
-            7)
+            8)
                 if [ "$BLOCK_CN" != "1" ] && [ "$BLOCK_ADS" != "1" ]; then
                     echo -e "  ${YELLOW}当前未开启中国大陆或广告规则屏蔽，无需更新规则库。${PLAIN}"
                     pause_return
@@ -2165,9 +2191,9 @@ block_policy_menu() {
                 fi
                 pause_return
                 ;;
-            8)
+            9)
                 BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0
-                rm -f "$BLOCK_DOMAINS_FILE"
+                rm -f "$BLOCK_DOMAINS_FILE" "$ALLOW_DOMAINS_FILE"
                 write_block_policy && sync_rules_cron && apply_block_to_all_protocols
                 pause_return
                 ;;

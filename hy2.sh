@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Hysteria2 Management Script
-# 版本：v2.6.2
+# 版本：v2.6.3
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -95,6 +95,7 @@ AUTO_UPDATE_LOG="/var/log/hy2-autoupdate.log"
 BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
 BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
 BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+ALLOW_DOMAINS_FILE="${ALLOW_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/allow-domains.txt}"
 HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
 INSTALL_BACKUP_DIR=""
 INSTALL_ROLLBACK_ARMED=0
@@ -1331,7 +1332,7 @@ is_cloudflare_domain() {
 }
 
 read_block_policy() {
-    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_LIST=""
+    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_LIST=""; ALLOW_DOMAINS_LIST=""
     local _k _v _line _d _nl=$'\n'
     if [ -f "$BLOCK_POLICY_FILE" ]; then
         while IFS='=' read -r _k _v || [ -n "$_k" ]; do
@@ -1353,12 +1354,40 @@ read_block_policy() {
             BLOCK_DOMAINS_LIST="${BLOCK_DOMAINS_LIST}${_d}${_nl}"
         done < "$BLOCK_DOMAINS_FILE"
     fi
+    if [ -f "$ALLOW_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+            _d="${_d#.}"
+            [ -n "$_d" ] || continue
+            printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || continue
+            printf '%s\n' "$_d" | grep -q '\.' || continue
+            ALLOW_DOMAINS_LIST="${ALLOW_DOMAINS_LIST}${_d}${_nl}"
+        done < "$ALLOW_DOMAINS_FILE"
+    fi
 }
 
 build_hy2_acl_block() {
     HY2_ACL_BLOCK=""
     read_block_policy
     local _rules="" _need_geoip=0 _need_geosite=0 _d _nl=$'\n' _hdr=""
+    if [ "$BLOCK_PRIVATE" = "1" ]; then
+        _rules="${_rules}    - reject(127.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(10.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(172.16.0.0/12)${_nl}"
+        _rules="${_rules}    - reject(192.168.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(169.254.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(::1/128)${_nl}"
+        _rules="${_rules}    - reject(fc00::/7)${_nl}"
+        _rules="${_rules}    - reject(fe80::/10)${_nl}"
+    fi
+    if [ -n "$ALLOW_DOMAINS_LIST" ]; then
+        while IFS= read -r _d; do
+            [ -n "$_d" ] || continue
+            _rules="${_rules}    - direct(suffix:${_d})${_nl}"
+        done <<EOF
+${ALLOW_DOMAINS_LIST}
+EOF
+    fi
     if [ -n "$BLOCK_DOMAINS_LIST" ]; then
         while IFS= read -r _d; do
             [ -n "$_d" ] || continue
@@ -1378,16 +1407,6 @@ EOF
     if [ "$BLOCK_CN" = "1" ] && [ -s "${HY2_RULES_DIR}/geoip.dat" ]; then
         _rules="${_rules}    - reject(geoip:cn)${_nl}"
         _need_geoip=1
-    fi
-    if [ "$BLOCK_PRIVATE" = "1" ]; then
-        _rules="${_rules}    - reject(127.0.0.0/8)${_nl}"
-        _rules="${_rules}    - reject(10.0.0.0/8)${_nl}"
-        _rules="${_rules}    - reject(172.16.0.0/12)${_nl}"
-        _rules="${_rules}    - reject(192.168.0.0/16)${_nl}"
-        _rules="${_rules}    - reject(169.254.0.0/16)${_nl}"
-        _rules="${_rules}    - reject(::1/128)${_nl}"
-        _rules="${_rules}    - reject(fc00::/7)${_nl}"
-        _rules="${_rules}    - reject(fe80::/10)${_nl}"
     fi
     if [ "$BLOCK_BT" = "1" ]; then
         _rules="${_rules}    - reject(all, tcp/6881-6889)${_nl}"
@@ -2762,7 +2781,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}    Hysteria2 Management Script v2.6.2${PLAIN}"
+        echo -e "${GREEN}    Hysteria2 Management Script v2.6.3${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"

@@ -8,7 +8,7 @@ Read `docs/ARCHITECTURE.md`, `CONTRIBUTING.md`, and the relevant sections of `do
 
 ## Current version
 
-v2.6.2 (2026-12-13)
+v2.6.3 (2026-12-14)
 
 ## Project overview
 
@@ -45,7 +45,7 @@ When testing local changes to `install.sh`, run it directly (`bash install.sh`) 
 
 ## Server-side blocking architecture (`v2.6.0+`)
 
-- Declarative state lives in `/etc/proxy-suite/block.env` (`BLOCK_CN`, `BLOCK_BT`, `BLOCK_PRIVATE`, `BLOCK_ADS`, all `0` by default) and `/etc/proxy-suite/block-domains.txt`.
+- Declarative state lives in `/etc/proxy-suite/block.env` (`BLOCK_CN`, `BLOCK_BT`, `BLOCK_PRIVATE`, `BLOCK_ADS`, all `0` by default), `/etc/proxy-suite/block-domains.txt` (blacklist reject), and `/etc/proxy-suite/allow-domains.txt` (whitelist priority allow).
 - Local rule files live in `/etc/sing-box/rules/` (`geosite-cn.srs`, `geoip-cn.srs`, `geosite-category-ads-all.srs` from `SagerNet/sing-geosite` & `SagerNet/sing-geoip` `rule-set` branches) and `/etc/hysteria/rules/` (`geosite.dat`, `geoip.dat` from `Loyalsoldier/v2ray-rules-dat` latest release), fetched via 3-mirror fallback with minimum byte-size validation.
 - Sing-box scripts ALWAYS use `type: "local", format: "binary"` `rule_set` (never deprecated `geoip`/`geosite` fields and never bare `type: "remote"` URLs that break offline restarts). Missing `.srs`/`.dat` files are safely skipped during `write_config` so configs never fail validation.
 - Weekly cron (`/usr/local/bin/proxy-suite-update-rules.sh`, Mondays 03:47) refreshes existing rule files and only restarts active services when `cmp -s` detects an actual update.
@@ -84,7 +84,7 @@ Every commit that changes code, tests, or documentation MUST increment the unifi
 Fastest way to verify no stale version string remains:
 
 ```bash
-grep -rnF "v2.6.2" --include="*.sh" --include="*.md" --include="*.bash" . | grep -v CHANGELOG.md
+grep -rnF "v2.6.3" --include="*.sh" --include="*.md" --include="*.bash" . | grep -v CHANGELOG.md
 ```
 
 ## Testing and validation

@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 版本：v2.6.2
+# 版本：v2.6.3
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -106,6 +106,7 @@ BBR_SYSCTL_CONF="${BBR_SYSCTL_CONF:-/etc/sysctl.d/99-singbox-tools-bbr.conf}"
 BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
 BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
 BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+ALLOW_DOMAINS_FILE="${ALLOW_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/allow-domains.txt}"
 SING_BOX_RULES_DIR="${SING_BOX_RULES_DIR:-${LANDING_DIR}/rules}"
 LANDING_SCRIPT_URL="${LANDING_SCRIPT_URL:-https://raw.githubusercontent.com/everett7623/hy2/main/landing.sh}"
 
@@ -1897,7 +1898,7 @@ install_config_file() {
 # 它在 sing-box 1.14 已弃用、1.16 删除，自动升级后配置会校验失败；predefined 空应答效果相同。
 # 指定了 server 的查询（REALITY 握手的 local、resolve 的 exit-dns）不经过 DNS 规则，不受影响。
 read_block_policy() {
-    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_JSON=""
+    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_JSON=""; ALLOW_DOMAINS_JSON=""
     local _k _v _line _d
     if [ -f "$BLOCK_POLICY_FILE" ]; then
         while IFS='=' read -r _k _v || [ -n "$_k" ]; do
@@ -1923,11 +1924,26 @@ read_block_policy() {
             fi
         done < "$BLOCK_DOMAINS_FILE"
     fi
+    if [ -f "$ALLOW_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+            _d="${_d#.}"
+            [ -n "$_d" ] || continue
+            printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || continue
+            printf '%s\n' "$_d" | grep -q '\.' || continue
+            if [ -n "$ALLOW_DOMAINS_JSON" ]; then
+                ALLOW_DOMAINS_JSON="${ALLOW_DOMAINS_JSON}, \"${_d}\""
+            else
+                ALLOW_DOMAINS_JSON="\"${_d}\""
+            fi
+        done < "$ALLOW_DOMAINS_FILE"
+    fi
 }
 
 # 为家宽线路机 / 单机双 IP 构造拦截规则片段：仅作用于业务节点入站（不拦截 probe-in 验真探针）。
+# 白名单（ALLOW_DOMAINS_JSON）优先于所有屏蔽规则直接走业务出口（egress-out / wg-out / tunnel-out），仍受 ip_is_private 保护。
 build_landing_block_fragments() {
-    local _in_tag="$1"
+    local _in_tag="$1" _out_tag="${2:-egress-out}"
     SB_PRE_RESOLVE_RULES=""; SB_POST_RESOLVE_RULES=""; SB_RULE_SET_BLOCK=""
     read_block_policy
     local _has_gs_cn=0 _has_gi_cn=0 _has_ads=0 _need_sniff=0
@@ -1935,7 +1951,7 @@ build_landing_block_fragments() {
     [ "$BLOCK_CN" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geosite-cn.srs" ] && _has_gs_cn=1
     [ "$BLOCK_CN" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geoip-cn.srs" ] && _has_gi_cn=1
     [ "$BLOCK_ADS" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" ] && _has_ads=1
-    if [ "$_has_gs_cn" = "1" ] || [ "$_has_ads" = "1" ] || [ "$BLOCK_BT" = "1" ] || [ -n "$BLOCK_DOMAINS_JSON" ]; then
+    if [ "$_has_gs_cn" = "1" ] || [ "$_has_ads" = "1" ] || [ "$BLOCK_BT" = "1" ] || [ -n "$BLOCK_DOMAINS_JSON" ] || [ -n "$ALLOW_DOMAINS_JSON" ]; then
         _need_sniff=1
     fi
     _append_rs_item() {
@@ -1948,22 +1964,41 @@ build_landing_block_fragments() {
     if [ "$_need_sniff" = "1" ]; then
         SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"action\": \"sniff\" },${_nl}"
     fi
-    if [ -n "$BLOCK_DOMAINS_JSON" ]; then
-        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"domain_suffix\": [${BLOCK_DOMAINS_JSON}], \"action\": \"reject\" },${_nl}"
-    fi
-    if [ "$_has_ads" = "1" ]; then
-        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-category-ads-all\"], \"action\": \"reject\" },${_nl}"
-        _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-category-ads-all\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs\" }")
-    fi
-    if [ "$_has_gs_cn" = "1" ]; then
-        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-cn\"], \"action\": \"reject\" },${_nl}"
-        _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-cn.srs\" }")
-    fi
-    if [ "$BLOCK_BT" = "1" ]; then
-        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"protocol\": [\"bittorrent\"], \"action\": \"reject\" },${_nl}"
+    if [ -n "$ALLOW_DOMAINS_JSON" ]; then
+        # 有白名单时，先经过 resolve 与 ip_is_private 校验，再按「白名单优先放行 → 黑名单/广告/CN/BT 拒绝」顺序匹配。
+        SB_POST_RESOLVE_RULES="${SB_POST_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"domain_suffix\": [${ALLOW_DOMAINS_JSON}], \"action\": \"route\", \"outbound\": \"${_out_tag}\" },${_nl}"
+        if [ -n "$BLOCK_DOMAINS_JSON" ]; then
+            SB_POST_RESOLVE_RULES="${SB_POST_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"domain_suffix\": [${BLOCK_DOMAINS_JSON}], \"action\": \"reject\" },${_nl}"
+        fi
+        if [ "$_has_ads" = "1" ]; then
+            SB_POST_RESOLVE_RULES="${SB_POST_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-category-ads-all\"], \"action\": \"reject\" },${_nl}"
+            _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-category-ads-all\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs\" }")
+        fi
+        if [ "$_has_gs_cn" = "1" ]; then
+            SB_POST_RESOLVE_RULES="${SB_POST_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-cn\"], \"action\": \"reject\" },${_nl}"
+            _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-cn.srs\" }")
+        fi
+        if [ "$BLOCK_BT" = "1" ]; then
+            SB_POST_RESOLVE_RULES="${SB_POST_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"protocol\": [\"bittorrent\"], \"action\": \"reject\" },${_nl}"
+        fi
+    else
+        if [ -n "$BLOCK_DOMAINS_JSON" ]; then
+            SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"domain_suffix\": [${BLOCK_DOMAINS_JSON}], \"action\": \"reject\" },${_nl}"
+        fi
+        if [ "$_has_ads" = "1" ]; then
+            SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-category-ads-all\"], \"action\": \"reject\" },${_nl}"
+            _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-category-ads-all\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs\" }")
+        fi
+        if [ "$_has_gs_cn" = "1" ]; then
+            SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-cn\"], \"action\": \"reject\" },${_nl}"
+            _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-cn.srs\" }")
+        fi
+        if [ "$BLOCK_BT" = "1" ]; then
+            SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"protocol\": [\"bittorrent\"], \"action\": \"reject\" },${_nl}"
+        fi
     fi
     if [ "$_has_gi_cn" = "1" ]; then
-        SB_POST_RESOLVE_RULES="      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geoip-cn\"], \"action\": \"reject\" },${_nl}"
+        SB_POST_RESOLVE_RULES="${SB_POST_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geoip-cn\"], \"action\": \"reject\" },${_nl}"
         _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geoip-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geoip-cn.srs\" }")
     fi
     if [ -n "$_rsets" ]; then
@@ -2144,7 +2179,7 @@ CFG
 )
     fi
     mkdir -p "$LANDING_DIR" || return 1
-    build_landing_block_fragments "${_node_tag}"
+    build_landing_block_fragments "${_node_tag}" "${_route_outbound}"
     _tmp=$(mktemp "${LANDING_DIR}/landing.json.new.XXXXXX" 2>/dev/null) || return 1
     if ! cat > "$_tmp" <<CFG
 {
@@ -2372,7 +2407,7 @@ CFG
         _dns_aaaa_rule=$(printf '\n      { "inbound": ["%s"], "query_type": ["AAAA"], "action": "predefined" }\n    ' "$_node_tag")
     fi
     mkdir -p "$LANDING_DIR" || return 1
-    build_landing_block_fragments "${_node_tag}"
+    build_landing_block_fragments "${_node_tag}" "egress-out"
     _tmp=$(mktemp "${LANDING_DIR}/landing.json.new.XXXXXX" 2>/dev/null) || return 1
     if ! cat > "$_tmp" <<CFG
 {
@@ -5885,7 +5920,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.6.2${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.6.3${PLAIN}"
         echo -e "  ${DIM}双机中转（WireGuard / TCP）· 单机双 IP 分流${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

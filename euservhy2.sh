@@ -3,7 +3,7 @@
 #  EUserv IPv6-only Hysteria2 一键安装脚本
 #  项目地址: https://github.com/everett7623/hy2
 #  适用环境: EUserv 免费 IPv6-only VPS
-#  版本: v2.6.2
+#  版本: v2.6.3
 #  更新时间: 2026-11-26
 # ============================================================
 
@@ -69,9 +69,10 @@ CERT_DIR="/etc/hysteria/certs"
 BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
 BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
 BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+ALLOW_DOMAINS_FILE="${ALLOW_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/allow-domains.txt}"
 HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
 LOG_FILE="/var/log/euserv_hy2_install.log"
-SCRIPT_VERSION="2.6.2"
+SCRIPT_VERSION="2.6.3"
 
 # NAT64 公共 DNS（纯IPv6机器临时访问IPv4资源）
 NAT64_DNS1="2001:67c:2b0::4"
@@ -676,6 +677,26 @@ generate_config() {
             esac
         done < "$BLOCK_POLICY_FILE"
     fi
+    if [ "$_blk_priv" = "1" ]; then
+        _rules="${_rules}    - reject(127.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(10.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(172.16.0.0/12)${_nl}"
+        _rules="${_rules}    - reject(192.168.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(169.254.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(::1/128)${_nl}"
+        _rules="${_rules}    - reject(fc00::/7)${_nl}"
+        _rules="${_rules}    - reject(fe80::/10)${_nl}"
+    fi
+    if [ -f "$ALLOW_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+            _d="${_d#.}"
+            [ -n "$_d" ] || continue
+            printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || continue
+            printf '%s\n' "$_d" | grep -q '\.' || continue
+            _rules="${_rules}    - direct(suffix:${_d})${_nl}"
+        done < "$ALLOW_DOMAINS_FILE"
+    fi
     if [ -f "$BLOCK_DOMAINS_FILE" ]; then
         while IFS= read -r _line || [ -n "$_line" ]; do
             _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
@@ -697,16 +718,6 @@ generate_config() {
     if [ "$_blk_cn" = "1" ] && [ -s "${HY2_RULES_DIR}/geoip.dat" ]; then
         _rules="${_rules}    - reject(geoip:cn)${_nl}"
         _need_geoip=1
-    fi
-    if [ "$_blk_priv" = "1" ]; then
-        _rules="${_rules}    - reject(127.0.0.0/8)${_nl}"
-        _rules="${_rules}    - reject(10.0.0.0/8)${_nl}"
-        _rules="${_rules}    - reject(172.16.0.0/12)${_nl}"
-        _rules="${_rules}    - reject(192.168.0.0/16)${_nl}"
-        _rules="${_rules}    - reject(169.254.0.0/16)${_nl}"
-        _rules="${_rules}    - reject(::1/128)${_nl}"
-        _rules="${_rules}    - reject(fc00::/7)${_nl}"
-        _rules="${_rules}    - reject(fe80::/10)${_nl}"
     fi
     if [ "$_blk_bt" = "1" ]; then
         _rules="${_rules}    - reject(all, tcp/6881-6889)${_nl}"

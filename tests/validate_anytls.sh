@@ -772,17 +772,27 @@ grep -q '"ip_is_private": true' "$ANYTLS_CONFIG"
 grep -q '"domain_suffix": \["baidu.com", "example.org"\]' "$ANYTLS_CONFIG"
 ( ! grep -q '"rule_set"' "$ANYTLS_CONFIG" )
 
-# 3. 规则 .srs 就绪后：输出完整 local binary rule_set 与 sniff/resolve/reject
+# 3. 规则 .srs 就绪后：输出完整 local binary rule_set 与 sniff/resolve/reject，且白名单优先于屏蔽规则放行
+ALLOW_DOMAINS_FILE="$BLOCK_POLICY_DIR/allow-domains.txt"
+printf '1vps.top\n' > "$ALLOW_DOMAINS_FILE"
 printf 'dummy' > "$SING_BOX_RULES_DIR/geosite-cn.srs"
 printf 'dummy' > "$SING_BOX_RULES_DIR/geoip-cn.srs"
 printf 'dummy' > "$SING_BOX_RULES_DIR/geosite-category-ads-all.srs"
 write_config
 grep -q '"action": "sniff"' "$ANYTLS_CONFIG"
+grep -q '"domain_suffix": \["1vps.top"\], "action": "route", "outbound": "direct"' "$ANYTLS_CONFIG"
 grep -q '"rule_set": \["geosite-cn"\]' "$ANYTLS_CONFIG"
 grep -q '"rule_set": \["geoip-cn"\]' "$ANYTLS_CONFIG"
 grep -q '"rule_set": \["geosite-category-ads-all"\]' "$ANYTLS_CONFIG"
 grep -q '"type": "local", "format": "binary"' "$ANYTLS_CONFIG"
 grep -q '"action": "resolve", "server": "local"' "$ANYTLS_CONFIG"
+_ln_priv=$(grep -n '"ip_is_private": true' "$ANYTLS_CONFIG" | head -1 | cut -d: -f1)
+_ln_allow=$(grep -n '"domain_suffix": \["1vps.top"\]' "$ANYTLS_CONFIG" | head -1 | cut -d: -f1)
+_ln_block=$(grep -n '"domain_suffix": \["baidu.com"' "$ANYTLS_CONFIG" | head -1 | cut -d: -f1)
+_ln_cn=$(grep -n '"rule_set": \["geosite-cn"\]' "$ANYTLS_CONFIG" | head -1 | cut -d: -f1)
+[ "$_ln_priv" -lt "$_ln_allow" ]
+[ "$_ln_allow" -lt "$_ln_block" ]
+[ "$_ln_allow" -lt "$_ln_cn" ]
 if python3 -c 'import json' >/dev/null 2>&1; then
     python3 -m json.tool "$ANYTLS_CONFIG" >/dev/null
 fi
