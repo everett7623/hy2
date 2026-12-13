@@ -2,7 +2,7 @@
 #====================================================================================
 # 项目：Proxy Suite — 多协议一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.6.0
+# 版本：v2.6.1
 # GitHub  : https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -673,7 +673,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.0${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.1${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -1273,7 +1273,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.6.0" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.6.1" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 
@@ -2032,6 +2032,35 @@ block_toggle_chip() {
     fi
 }
 
+block_rules_status_line() {
+    local _f _cnt=0 _latest="" _mtime="" _cron_txt="未启用"
+    for _f in \
+        "${SING_BOX_RULES_DIR}/geosite-cn.srs" \
+        "${SING_BOX_RULES_DIR}/geoip-cn.srs" \
+        "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" \
+        "${HY2_RULES_DIR}/geosite.dat" \
+        "${HY2_RULES_DIR}/geoip.dat"; do
+        [ -s "$_f" ] || continue
+        _cnt=$((_cnt + 1))
+        _mtime=$(date -r "$_f" '+%Y-%m-%d %H:%M' 2>/dev/null || true)
+        if [ -n "$_mtime" ] && { [ -z "$_latest" ] || [ "$_mtime" \> "$_latest" ]; }; then
+            _latest="$_mtime"
+        fi
+    done
+    if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -qF "$RULES_AUTO_UPDATE_SCRIPT"; then
+        _cron_txt="${GREEN}每周一 03:47 自动更新${PLAIN}"
+    elif [ "$BLOCK_CN" = "1" ] || [ "$BLOCK_ADS" = "1" ]; then
+        _cron_txt="${YELLOW}未检测到 crontab（可手动点 [7] 更新）${PLAIN}"
+    else
+        _cron_txt="${DIM}未启用（开启 CN/广告屏蔽后自动注册）${PLAIN}"
+    fi
+    if [ "$_cnt" -gt 0 ]; then
+        echo -e "    本地规则库文件    : ${GREEN}已缓存 ${_cnt} 个${PLAIN}${_latest:+ ${DIM}(最近更新 ${_latest})${PLAIN}}  ${DIM}${GLYPH_MID}${PLAIN}  ${_cron_txt}"
+    else
+        echo -e "    本地规则库文件    : ${DIM}未下载${PLAIN}  ${DIM}${GLYPH_MID}${PLAIN}  ${_cron_txt}"
+    fi
+}
+
 block_policy_menu() {
     while true; do
         read_block_policy
@@ -2045,6 +2074,7 @@ block_policy_menu() {
         echo -e "    内网 / 私有 IP    : $(block_toggle_chip "$BLOCK_PRIVATE")    ${DIM}防扫描宿主机与云 Metadata${PLAIN}"
         echo -e "    广告与追踪域名    : $(block_toggle_chip "$BLOCK_ADS")    ${DIM}geosite-category-ads-all${PLAIN}"
         echo -e "    自定义域名黑名单  : ${WHITE}${BLOCK_DOMAINS_COUNT} 条${PLAIN}"
+        block_rules_status_line
         echo ""
         menu_item 1 "切换：屏蔽中国大陆域名 + IP" "geosite-cn + geoip-cn 双重拦截"
         menu_item 2 "切换：屏蔽 BT / PT 种子下载" "sing-box 协议嗅探 + HY2 BT 端口"
@@ -2145,11 +2175,11 @@ main_menu() {
         echo ""
         echo -e "  ${YELLOW}${BOLD}运维与安全${PLAIN}"
         menu_item 5 "服务管理" "启停、日志、端口、改配置"
-        menu_item 6 "系统检测 / BBR 优化" "网络、内核与拥塞控制"
-        menu_item 7 "备份 / 恢复" "配置归档，失败可回滚"
-        menu_item 8 "更新 / 升级中心" "脚本缓存与协议核心"
-        menu_item 9 "卸载 / 清理中心" "按协议移除，或清空配置"
-        menu_item 10 "服务端拦截 / 屏蔽" "屏蔽回国、BT、内网、广告与黑名单"
+        menu_item 6 "服务端拦截 / 屏蔽" "屏蔽回国、BT、内网、广告与黑名单"
+        menu_item 7 "系统检测 / BBR 优化" "网络、内核与拥塞控制"
+        menu_item 8 "备份 / 恢复" "配置归档，失败可回滚"
+        menu_item 9 "更新 / 升级中心" "脚本缓存与协议核心"
+        menu_item 10 "卸载 / 清理中心" "按协议移除，或清空配置"
         menu_item 0 "退出"
         echo ""
         printf '  %b请输入选项 [0-10 / r]: %b' "$YELLOW" "$PLAIN"
@@ -2162,11 +2192,11 @@ main_menu() {
             3) export_config_menu ;;
             4) qrcode_menu ;;
             5) service_management_menu ;;
-            6) system_tools_menu ;;
-            7) backup_restore_menu ;;
-            8) update_menu ;;
-            9) uninstall_menu ;;
-            10) block_policy_menu ;;
+            6) block_policy_menu ;;
+            7) system_tools_menu ;;
+            8) backup_restore_menu ;;
+            9) update_menu ;;
+            10) uninstall_menu ;;
             0|q|quit|exit)
                 echo ""
                 echo -e "${DIM}感谢使用 Proxy Suite，再见！${PLAIN}"

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.6.1 (2026-12-13)
+
+- **优化主菜单排序规范（`install.sh`）**：按“高频日常运维在前、周期维护居中、破坏性操作垫底”重排「运维与安全」分组：`[5] 服务管理` → `[6] 服务端拦截 / 屏蔽` → `[7] 系统检测 / BBR 优化` → `[8] 备份 / 恢复` → `[9] 更新 / 升级中心` → `[10] 卸载 / 清理中心` → `[0] 退出`；拦截管理界面新增本地规则库缓存时间与每周自动更新状态展示。
+- **开发指引统一为 `AGENTS.md`**：合并项目规范至通用 `AGENTS.md`，移除不再维护的 `CLAUDE.md`、`.cursorrules`、`.windsurfrules`、`.github/copilot-instructions.md` 与历史 `.codex/tasks/`、`.kiro/specs/`。
+- 同步更新 `README.md`、`CONTRIBUTING.md`、`docs/`、`tests/validate_scripts.sh` 及全部脚本统一版本号至 v2.6.1。
+
 ## v2.6.0 (2026-12-13)
 
 - **新增统一服务端拦截 / 屏蔽管理中心（`install.sh` 主菜单 `[10]`，覆盖 sing-box 全家桶 + Hysteria 2）**：

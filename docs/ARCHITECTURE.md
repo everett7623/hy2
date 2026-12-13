@@ -148,10 +148,7 @@ sing-box-multi-protocol-tools/  # 仓库 slug 仍为 hy2，raw URL 不变
 ├── CHANGELOG.md        # 更新日志
 ├── CONTRIBUTING.md     # 贡献与开发流程
 ├── README.md           # 项目说明
-├── CLAUDE.md           # AI 开发助手统一指引（适用于 Claude、Cursor、Copilot、Windsurf 等）
-├── .cursorrules        # Cursor 配置文件（引用 CLAUDE.md）
-├── .windsurfrules      # Windsurf 配置文件（引用 CLAUDE.md）
-├── .github/copilot-instructions.md  # GitHub Copilot 配置（引用 CLAUDE.md）
+├── AGENTS.md           # 统一 AI 开发指引（兼容主流 AI 编程助手）
 ├── tests/
 │   ├── validate_scripts.sh     # 总验证入口，末尾串联下列全部验证脚本
 │   ├── validate_recovery.sh    # 三协议网卡绑定刷新回滚 + EUserv DNS 恢复

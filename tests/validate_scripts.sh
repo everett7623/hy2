@@ -6,11 +6,11 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.6.0"
+EXPECTED_VERSION="v2.6.1"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
-CLAUDE.md
+AGENTS.md
 CONTRIBUTING.md
 CHANGELOG.md
 docs/ARCHITECTURE.md
@@ -223,8 +223,11 @@ grep -q 'select_protocol_and_run "生成二维码" "qrcode"' install.sh
 ! grep -q '协议脚本会输出当前支持的全部格式' install.sh
 grep -q 'menu_item 4 "生成二维码"' install.sh
 grep -q 'menu_item 5 "服务管理"' install.sh
-grep -q 'menu_item 9 "卸载 / 清理中心"' install.sh
-! grep -q 'menu_item 10 "卸载 / 清理中心"' install.sh
+grep -q 'menu_item 6 "服务端拦截 / 屏蔽"' install.sh
+grep -q 'menu_item 7 "系统检测 / BBR 优化"' install.sh
+grep -q 'menu_item 8 "备份 / 恢复"' install.sh
+grep -q 'menu_item 9 "更新 / 升级中心"' install.sh
+grep -q 'menu_item 10 "卸载 / 清理中心"' install.sh
 ! grep -q 'menu_item 5 "生成二维码"' install.sh
 grep -q 'menu_item 6 "家宽 / 落地中转（线路机 + 落地机）"' install.sh
 grep -q 'menu_item 7 "Realm TCP 中转"' install.sh
