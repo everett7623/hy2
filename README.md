@@ -17,7 +17,7 @@
 
 </div>
 
-> 当前版本：v2.5.8（2026-12-12） · 本次更新：精简顶栏与子菜单外链，仅保留项目仓库与推荐站点 [vpsknow.com](https://vpsknow.com)（VPS 测评），移除原社区外链。
+> 当前版本：v2.6.0（2026-12-13） · 本次更新：新增统一**服务端拦截 / 屏蔽管理中心**（主菜单 `[10]`），覆盖 **sing-box 全家桶**（VLESS / AnyTLS / HTTP-SOCKS / 家宽双机与单机双 IP）与 **Hysteria 2**，支持一键开关「屏蔽中国大陆域名 + IP」「屏蔽 BT / PT 种子」「屏蔽内网 / 私有 IP」「屏蔽广告追踪域名」与「自定义域名黑名单」，本地规则库多源下载校验、每周自动更新，重装或改配置自动继承。
 
 ![Proxy Suite 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
 
@@ -253,6 +253,7 @@ REALITY 目标仅用于握手伪装，不承载客户端后续下载流量。
 - **VLESS REALITY 安全护栏**：`vless.sh`、`landing.sh`、`realm.sh` 均校验自定义 SNI 拦截 Cloudflare/CDN 域名，并启用 `"max_time_difference": "1m"`。
 - **HTTP/SOCKS 暴露控制**：`proxy.sh` 支持防火墙来源 IP/CIDR 白名单（firewalld / ufw / iptables）。
 - **一键安全与滥用自查**：`px` → `系统检测 / BBR 优化` → `[4] 安全与滥用自查`，一键审计公网监听端口、统计外部 `ESTABLISHED` 活跃连接 Top 10、扫描无认证入站 / Cloudflare 回落 / 配置文件权限。
+- **服务端统一拦截 / 屏蔽（默认关闭，按需开启）**：`px` → `[10] 服务端拦截 / 屏蔽`，支持一键开关**中国大陆域名 + IP**（客户端分流 + 服务端拦截双保险，防国内 App / 全局模式漏流回国）、**BT / PT 种子下载**（防 DMCA 封机）、**内网 / 私有 IP**（防宿主机与云 Metadata 扫描）、**广告与追踪域名**及**自定义域名黑名单**；sing-box 使用 1.12+ 原生本地 `.srs` 规则集，Hysteria 2 使用 `acl.inline` + 本地 `.dat` 规则库，支持多源下载校验、每周静默更新、热重启回滚与重装自动继承。
 
 ### 运维边界与只读诊断
 

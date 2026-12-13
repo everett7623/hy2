@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 版本：v2.5.8
+# 版本：v2.6.0
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -103,6 +103,10 @@ AUTO_UPDATE_LOG="${AUTO_UPDATE_LOG:-/var/log/landing-autoupdate.log}"
 WATCHDOG_SCRIPT="${WATCHDOG_SCRIPT:-/usr/local/bin/landing-watchdog.sh}"
 WATCHDOG_LOG="${WATCHDOG_LOG:-/var/log/landing-watchdog.log}"
 BBR_SYSCTL_CONF="${BBR_SYSCTL_CONF:-/etc/sysctl.d/99-singbox-tools-bbr.conf}"
+BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
+BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
+BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+SING_BOX_RULES_DIR="${SING_BOX_RULES_DIR:-${LANDING_DIR}/rules}"
 LANDING_SCRIPT_URL="${LANDING_SCRIPT_URL:-https://raw.githubusercontent.com/everett7623/hy2/main/landing.sh}"
 
 # --- 隧道参数 ---
@@ -1892,6 +1896,109 @@ install_config_file() {
 # （落地机连不出去，表现为 Telegram 能用、网页打不开）。不能用 DNS 规则的 strategy：
 # 它在 sing-box 1.14 已弃用、1.16 删除，自动升级后配置会校验失败；predefined 空应答效果相同。
 # 指定了 server 的查询（REALITY 握手的 local、resolve 的 exit-dns）不经过 DNS 规则，不受影响。
+read_block_policy() {
+    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_JSON=""
+    local _k _v _line _d
+    if [ -f "$BLOCK_POLICY_FILE" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            case "$_k" in
+                BLOCK_CN)      [ "$_v" = "1" ] && BLOCK_CN=1 ;;
+                BLOCK_BT)      [ "$_v" = "1" ] && BLOCK_BT=1 ;;
+                BLOCK_PRIVATE) [ "$_v" = "1" ] && BLOCK_PRIVATE=1 ;;
+                BLOCK_ADS)     [ "$_v" = "1" ] && BLOCK_ADS=1 ;;
+            esac
+        done < "$BLOCK_POLICY_FILE"
+    fi
+    if [ -f "$BLOCK_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+            _d="${_d#.}"
+            [ -n "$_d" ] || continue
+            printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || continue
+            printf '%s\n' "$_d" | grep -q '\.' || continue
+            if [ -n "$BLOCK_DOMAINS_JSON" ]; then
+                BLOCK_DOMAINS_JSON="${BLOCK_DOMAINS_JSON}, \"${_d}\""
+            else
+                BLOCK_DOMAINS_JSON="\"${_d}\""
+            fi
+        done < "$BLOCK_DOMAINS_FILE"
+    fi
+}
+
+# 为家宽线路机 / 单机双 IP 构造拦截规则片段：仅作用于业务节点入站（不拦截 probe-in 验真探针）。
+build_landing_block_fragments() {
+    local _in_tag="$1"
+    SB_PRE_RESOLVE_RULES=""; SB_POST_RESOLVE_RULES=""; SB_RULE_SET_BLOCK=""
+    read_block_policy
+    local _has_gs_cn=0 _has_gi_cn=0 _has_ads=0 _need_sniff=0
+    local _rsets="" _nl=$'\n'
+    [ "$BLOCK_CN" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geosite-cn.srs" ] && _has_gs_cn=1
+    [ "$BLOCK_CN" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geoip-cn.srs" ] && _has_gi_cn=1
+    [ "$BLOCK_ADS" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" ] && _has_ads=1
+    if [ "$_has_gs_cn" = "1" ] || [ "$_has_ads" = "1" ] || [ "$BLOCK_BT" = "1" ] || [ -n "$BLOCK_DOMAINS_JSON" ]; then
+        _need_sniff=1
+    fi
+    _append_rs_item() {
+        if [ -n "$1" ]; then
+            printf '%s,%s%s' "$1" "$_nl" "$2"
+        else
+            printf '%s' "$2"
+        fi
+    }
+    if [ "$_need_sniff" = "1" ]; then
+        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"action\": \"sniff\" },${_nl}"
+    fi
+    if [ -n "$BLOCK_DOMAINS_JSON" ]; then
+        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"domain_suffix\": [${BLOCK_DOMAINS_JSON}], \"action\": \"reject\" },${_nl}"
+    fi
+    if [ "$_has_ads" = "1" ]; then
+        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-category-ads-all\"], \"action\": \"reject\" },${_nl}"
+        _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-category-ads-all\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs\" }")
+    fi
+    if [ "$_has_gs_cn" = "1" ]; then
+        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-cn\"], \"action\": \"reject\" },${_nl}"
+        _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geosite-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-cn.srs\" }")
+    fi
+    if [ "$BLOCK_BT" = "1" ]; then
+        SB_PRE_RESOLVE_RULES="${SB_PRE_RESOLVE_RULES}      { \"inbound\": [\"${_in_tag}\"], \"protocol\": [\"bittorrent\"], \"action\": \"reject\" },${_nl}"
+    fi
+    if [ "$_has_gi_cn" = "1" ]; then
+        SB_POST_RESOLVE_RULES="      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geoip-cn\"], \"action\": \"reject\" },${_nl}"
+        _rsets=$(_append_rs_item "$_rsets" "      { \"tag\": \"geoip-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geoip-cn.srs\" }")
+    fi
+    if [ -n "$_rsets" ]; then
+        SB_RULE_SET_BLOCK=",${_nl}    \"rule_set\": [${_nl}${_rsets}${_nl}    ]"
+    fi
+}
+
+apply_block_policy() {
+    [ -f "$LANDING_CONFIG" ] && [ -f "$LANDING_META/config.env" ] || return 0
+    read_config || return 1
+    if [ "$ROLE" = "exit" ]; then
+        echo -e "${DIM}家宽落地机角色无需单独写入屏蔽规则（请在线路机端统一拦截）${PLAIN}"
+        return 0
+    fi
+    local _bak="${LANDING_CONFIG}.block.bak" _was_active=0
+    cp -a "$LANDING_CONFIG" "$_bak" || return 1
+    if ! write_config || ! check_config; then
+        mv -f "$_bak" "$LANDING_CONFIG"
+        echo -e "${RED}家宽 / 落地中转拦截规则校验失败，已恢复原配置${PLAIN}"
+        return 1
+    fi
+    service_is_active && _was_active=1 || true
+    if [ "$_was_active" = "1" ]; then
+        if ! service_restart || ! wait_for_health; then
+            mv -f "$_bak" "$LANDING_CONFIG"
+            service_restart || true
+            echo -e "${RED}家宽 / 落地中转应用拦截规则后启动异常，已回滚${PLAIN}"
+            return 1
+        fi
+    fi
+    rm -f "$_bak"
+    echo -e "${GREEN}✓ 家宽 / 落地中转（${ROLE}）已同步服务端拦截规则${PLAIN}"
+    return 0
+}
+
 write_relay_config() {
     local _tmp _reality_strategy _local_strategy _exit_strategy _dns_aaaa_rule="" _node_tag _node_inbound
     local _tunnel_tag="wg-out" _dns_server_block="" _tunnel_block="" _route_outbound="wg-out"
@@ -2037,6 +2144,7 @@ CFG
 )
     fi
     mkdir -p "$LANDING_DIR" || return 1
+    build_landing_block_fragments "${_node_tag}"
     _tmp=$(mktemp "${LANDING_DIR}/landing.json.new.XXXXXX" 2>/dev/null) || return 1
     if ! cat > "$_tmp" <<CFG
 {
@@ -2067,10 +2175,10 @@ ${_tunnel_block}
   "route": {
     "rules": [
       { "inbound": ["${_node_tag}"], "port": 53, "action": "hijack-dns" },
-      { "inbound": ["${_node_tag}", "probe-in"], "action": "resolve", "server": "exit-dns", "strategy": "${_exit_strategy}" },
+${SB_PRE_RESOLVE_RULES}      { "inbound": ["${_node_tag}", "probe-in"], "action": "resolve", "server": "exit-dns", "strategy": "${_exit_strategy}" },
       { "ip_is_private": true, "action": "reject" },
-      { "inbound": ["${_node_tag}", "probe-in"], "action": "route", "outbound": "${_route_outbound}" }
-    ],
+${SB_POST_RESOLVE_RULES}      { "inbound": ["${_node_tag}", "probe-in"], "action": "route", "outbound": "${_route_outbound}" }
+    ]${SB_RULE_SET_BLOCK},
     "final": "direct",
     "default_domain_resolver": { "server": "local", "strategy": "${_local_strategy}" }
   }
@@ -2264,6 +2372,7 @@ CFG
         _dns_aaaa_rule=$(printf '\n      { "inbound": ["%s"], "query_type": ["AAAA"], "action": "predefined" }\n    ' "$_node_tag")
     fi
     mkdir -p "$LANDING_DIR" || return 1
+    build_landing_block_fragments "${_node_tag}"
     _tmp=$(mktemp "${LANDING_DIR}/landing.json.new.XXXXXX" 2>/dev/null) || return 1
     if ! cat > "$_tmp" <<CFG
 {
@@ -2298,10 +2407,10 @@ ${_node_inbound}
   "route": {
     "rules": [
       { "inbound": ["${_node_tag}"], "port": 53, "action": "hijack-dns" },
-      { "inbound": ["${_node_tag}", "probe-in"], "action": "resolve", "server": "local", "strategy": "${_resolve_strategy}" },
+${SB_PRE_RESOLVE_RULES}      { "inbound": ["${_node_tag}", "probe-in"], "action": "resolve", "server": "local", "strategy": "${_resolve_strategy}" },
       { "ip_is_private": true, "action": "reject" },
-      { "inbound": ["${_node_tag}", "probe-in"], "action": "route", "outbound": "egress-out" }
-    ],
+${SB_POST_RESOLVE_RULES}      { "inbound": ["${_node_tag}", "probe-in"], "action": "route", "outbound": "egress-out" }
+    ]${SB_RULE_SET_BLOCK},
     "final": "direct",
     "default_domain_resolver": { "server": "local", "strategy": "${_resolve_strategy}" }
   }
@@ -5776,7 +5885,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.5.8${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.6.0${PLAIN}"
         echo -e "  ${DIM}双机中转（WireGuard / TCP）· 单机双 IP 分流${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
@@ -5852,6 +5961,7 @@ case "${1:-menu}" in
     quantumult|quantumultx) show_config quantumult ;;
     qrcode|qr) show_config qrcode ;;
     manage|service|config) manage_landing ;;
+    apply-block) apply_block_policy ;;
     diagnose|check|health) diagnose_landing ;;
     upgrade|update) upgrade_landing ;;
     uninstall|remove) uninstall_landing ;;

@@ -1190,6 +1190,28 @@ set -e
 [ "$_rc_mode" = "2" ]
 [ "$_rc_proto" = "2" ]
 [ "$_rc_auto" = "2" ]
+
+# 服务端拦截规则（单机双 IP）：仅拦截业务入站，不得影响 probe-in 出口验真
+BLOCK_POLICY_DIR="$tmp/policy"; BLOCK_POLICY_FILE="$BLOCK_POLICY_DIR/block.env"; BLOCK_DOMAINS_FILE="$BLOCK_POLICY_DIR/block-domains.txt"
+SING_BOX_RULES_DIR="$tmp/rules"
+mkdir -p "$BLOCK_POLICY_DIR" "$SING_BOX_RULES_DIR"
+printf 'BLOCK_CN=1\nBLOCK_BT=1\nBLOCK_ADS=1\n' > "$BLOCK_POLICY_FILE"
+printf 'qq.com\n' > "$BLOCK_DOMAINS_FILE"
+printf 'dummy' > "$SING_BOX_RULES_DIR/geosite-cn.srs"
+printf 'dummy' > "$SING_BOX_RULES_DIR/geoip-cn.srs"
+printf 'dummy' > "$SING_BOX_RULES_DIR/geosite-category-ads-all.srs"
+ROLE=dualip; NODE_PROTO=vless; LISTEN_HOST=198.51.100.30; LISTEN_PORT=34567; EXT_PORT=34567
+INGRESS_IP=198.51.100.30; EGRESS_IP=203.0.113.20; EXIT_IPV4=203.0.113.20; EXIT_HAS_IPV6=0
+write_config
+grep -q '"inbound": \["vless-in"\], "action": "sniff"' "$LANDING_CONFIG"
+grep -q '"inbound": \["vless-in"\], "domain_suffix": \["qq.com"\], "action": "reject"' "$LANDING_CONFIG"
+grep -q '"inbound": \["vless-in"\], "rule_set": \["geosite-cn"\], "action": "reject"' "$LANDING_CONFIG"
+grep -q '"inbound": \["vless-in"\], "rule_set": \["geoip-cn"\], "action": "reject"' "$LANDING_CONFIG"
+grep -q '"inbound": \["vless-in"\], "protocol": \["bittorrent"\], "action": "reject"' "$LANDING_CONFIG"
+( ! grep -q '"probe-in".*"action": "reject"' "$LANDING_CONFIG" )
+if python3 -c 'import json' >/dev/null 2>&1; then
+    python3 -m json.tool "$LANDING_CONFIG" >/dev/null
+fi
 )
 
 # --- 卸载：线路机，共享核心无其他使用者时随最后一个协议移除 ---

@@ -4,6 +4,16 @@
 
 ---
 
+## v2.6.0 (2026-12-13)
+
+- **新增统一服务端拦截 / 屏蔽管理中心（`install.sh` 主菜单 `[10]`，覆盖 sing-box 全家桶 + Hysteria 2）**：
+  - 统一策略保存在 `/etc/proxy-suite/block.env` 与 `/etc/proxy-suite/block-domains.txt`（默认全部关闭），所有已装协议即时同步生效，后续重装、改端口/SNI 或切换双 IP 自动继承。
+  - 支持 5 项独立可控策略：**屏蔽中国大陆域名 + IP**（`geosite-cn` + `geoip-cn`，防国内 App 与全局模式漏流回国）、**屏蔽 BT / PT 种子下载**（防 DMCA 投诉封机）、**屏蔽内网 / 私有 IP**（防宿主机与云 Metadata 扫描）、**屏蔽广告与追踪域名**（`geosite-category-ads-all`）与**自定义域名后缀黑名单**。
+  - **sing-box 1.12+ 原生实现**（`anytls.sh` / `vless.sh` / `proxy.sh` / `landing.sh`）：采用本地二进制 `.srs` `rule_set`（绝不使用已弃用 `geoip`/`geosite` 字段，也不裸挂易断连的远程 URL），结合 `action: "sniff"`、`action: "resolve"` 与 `action: "reject"`；家宽模式严格仅拦截业务入站，确保 `probe-in` 出口验真不受影响。
+  - **Hysteria 2 原生实现**（`hy2.sh` / `euservhy2.sh`）：自动生成 `acl.inline` + 本地 `geoip.dat`/`geosite.dat` 规则，完整兼容单 IP 与双 IP `outbounds`。
+  - **可靠性保障**：内置多镜像源规则下载与最小体积校验（失败保留旧规则且取消开启）、每周一 03:47 静默更新规则库（仅在校验和变化时重载服务）、热应用前强制配置校验与失败自动回滚；`backup_config` 同步归档 `/etc/proxy-suite`。
+- 补充 `validate_anytls.sh`、`validate_landing.sh`、`validate_hy2_network.sh` 与 `validate_scripts.sh` 服务端拦截回归测试，统一版本号升级到 v2.6.0。
+
 ## v2.5.8 (2026-12-12)
 
 - **移除原社区外链（`nodeloc.com`）**：清理主入口、各协议子菜单、`README.md` 与 `docs/index.html` 中的社区推荐项，顶栏精简为项目地址 + `vpsknow.com`（VPS 测评）。

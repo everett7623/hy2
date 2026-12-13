@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：AnyTLS Management Script
-# 版本：v2.5.8
+# 版本：v2.6.0
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -84,6 +84,10 @@ SYSTEMD_SERVICE="${SYSTEMD_SERVICE:-/etc/systemd/system/anytls-server.service}"
 OPENRC_SERVICE="/etc/init.d/anytls-server"
 AUTO_UPDATE_SCRIPT="/usr/local/bin/anytls-autoupdate.sh"
 AUTO_UPDATE_LOG="/var/log/anytls-autoupdate.log"
+BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
+BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
+BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+SING_BOX_RULES_DIR="${SING_BOX_RULES_DIR:-${ANYTLS_DIR}/rules}"
 
 # --- 运行时变量 ---
 RELEASE="unknown"
@@ -1615,6 +1619,116 @@ configure_certificate_mode() {
 # ============================================================
 # 配置写入 / 读取
 # ============================================================
+read_block_policy() {
+    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_JSON=""
+    local _k _v _line _d
+    if [ -f "$BLOCK_POLICY_FILE" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            case "$_k" in
+                BLOCK_CN)      [ "$_v" = "1" ] && BLOCK_CN=1 ;;
+                BLOCK_BT)      [ "$_v" = "1" ] && BLOCK_BT=1 ;;
+                BLOCK_PRIVATE) [ "$_v" = "1" ] && BLOCK_PRIVATE=1 ;;
+                BLOCK_ADS)     [ "$_v" = "1" ] && BLOCK_ADS=1 ;;
+            esac
+        done < "$BLOCK_POLICY_FILE"
+    fi
+    if [ -f "$BLOCK_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+            _d="${_d#.}"
+            [ -n "$_d" ] || continue
+            printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || continue
+            printf '%s\n' "$_d" | grep -q '\.' || continue
+            if [ -n "$BLOCK_DOMAINS_JSON" ]; then
+                BLOCK_DOMAINS_JSON="${BLOCK_DOMAINS_JSON}, \"${_d}\""
+            else
+                BLOCK_DOMAINS_JSON="\"${_d}\""
+            fi
+        done < "$BLOCK_DOMAINS_FILE"
+    fi
+}
+
+build_singbox_block_fragments() {
+    local _in_tag="$1" _dns_tag="$2"
+    SB_BLOCK_DNS_JSON=""; SB_BLOCK_ROUTE_JSON=""
+    read_block_policy
+    local _has_gs_cn=0 _has_gi_cn=0 _has_ads=0 _need_sniff=0 _need_resolve=0
+    local _rules="" _rsets="" _rs_block="" _nl=$'\n'
+    [ "$BLOCK_CN" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geosite-cn.srs" ] && _has_gs_cn=1
+    [ "$BLOCK_CN" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geoip-cn.srs" ] && _has_gi_cn=1
+    [ "$BLOCK_ADS" = "1" ] && [ -s "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" ] && _has_ads=1
+    if [ "$_has_gs_cn" = "1" ] || [ "$_has_ads" = "1" ] || [ "$BLOCK_BT" = "1" ] || [ -n "$BLOCK_DOMAINS_JSON" ]; then
+        _need_sniff=1
+    fi
+    if [ "$_has_gi_cn" = "1" ] || [ "$BLOCK_PRIVATE" = "1" ]; then
+        _need_resolve=1
+    fi
+    [ "$_need_sniff" = "1" ] || [ "$_need_resolve" = "1" ] || return 0
+    _append_sb_item() {
+        if [ -n "$1" ]; then
+            printf '%s,%s%s' "$1" "$_nl" "$2"
+        else
+            printf '%s' "$2"
+        fi
+    }
+    if [ "$_need_sniff" = "1" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"action\": \"sniff\" }")
+    fi
+    if [ -n "$BLOCK_DOMAINS_JSON" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"domain_suffix\": [${BLOCK_DOMAINS_JSON}], \"action\": \"reject\" }")
+    fi
+    if [ "$_has_ads" = "1" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-category-ads-all\"], \"action\": \"reject\" }")
+        _rsets=$(_append_sb_item "$_rsets" "      { \"tag\": \"geosite-category-ads-all\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs\" }")
+    fi
+    if [ "$_has_gs_cn" = "1" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geosite-cn\"], \"action\": \"reject\" }")
+        _rsets=$(_append_sb_item "$_rsets" "      { \"tag\": \"geosite-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geosite-cn.srs\" }")
+    fi
+    if [ "$BLOCK_BT" = "1" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"protocol\": [\"bittorrent\"], \"action\": \"reject\" }")
+    fi
+    if [ "$_need_resolve" = "1" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"action\": \"resolve\", \"server\": \"${_dns_tag}\" }")
+    fi
+    if [ "$BLOCK_PRIVATE" = "1" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"ip_is_private\": true, \"action\": \"reject\" }")
+    fi
+    if [ "$_has_gi_cn" = "1" ]; then
+        _rules=$(_append_sb_item "$_rules" "      { \"inbound\": [\"${_in_tag}\"], \"rule_set\": [\"geoip-cn\"], \"action\": \"reject\" }")
+        _rsets=$(_append_sb_item "$_rsets" "      { \"tag\": \"geoip-cn\", \"type\": \"local\", \"format\": \"binary\", \"path\": \"${SING_BOX_RULES_DIR}/geoip-cn.srs\" }")
+    fi
+    if [ -n "$_rsets" ]; then
+        _rs_block=",${_nl}    \"rule_set\": [${_nl}${_rsets}${_nl}    ]"
+    fi
+    SB_BLOCK_DNS_JSON="${_nl}  \"dns\": {${_nl}    \"servers\": [${_nl}      { \"type\": \"local\", \"tag\": \"${_dns_tag}\" }${_nl}    ]${_nl}  },"
+    SB_BLOCK_ROUTE_JSON=",${_nl}  \"route\": {${_nl}    \"rules\": [${_nl}${_rules}${_nl}    ]${_rs_block},${_nl}    \"final\": \"direct\",${_nl}    \"default_domain_resolver\": { \"server\": \"${_dns_tag}\" }${_nl}  }"
+}
+
+apply_block_policy() {
+    [ -f "$ANYTLS_CONFIG" ] && [ -f "$ANYTLS_META/config.env" ] || return 0
+    read_config || return 1
+    local _bak="${ANYTLS_CONFIG}.block.bak" _was_active=0
+    cp -a "$ANYTLS_CONFIG" "$_bak" || return 1
+    if ! write_config || ! check_config; then
+        mv -f "$_bak" "$ANYTLS_CONFIG"
+        echo -e "${RED}AnyTLS 拦截规则校验失败，已恢复原配置${PLAIN}"
+        return 1
+    fi
+    service_is_active && _was_active=1 || true
+    if [ "$_was_active" = "1" ]; then
+        if ! service_restart || ! wait_for_health; then
+            mv -f "$_bak" "$ANYTLS_CONFIG"
+            service_restart || true
+            echo -e "${RED}AnyTLS 应用拦截规则后启动异常，已回滚${PLAIN}"
+            return 1
+        fi
+    fi
+    rm -f "$_bak"
+    echo -e "${GREEN}✓ AnyTLS 已同步服务端拦截规则${PLAIN}"
+    return 0
+}
+
 write_config() {
     mkdir -p "$ANYTLS_DIR" "$ANYTLS_META" "$ANYTLS_CERT_DIR"
     chmod 700 "$ANYTLS_META" "$ANYTLS_CERT_DIR"
@@ -1653,9 +1767,10 @@ CFG
     else
         _outbound_json="{ \"type\": \"direct\", \"tag\": \"direct\" }"
     fi
+    build_singbox_block_fragments "anytls-in" "local"
     if ! cat > "$_tmp_config" <<CFG
 {
-  "log": { "level": "info", "timestamp": true },
+  "log": { "level": "info", "timestamp": true },${SB_BLOCK_DNS_JSON}
   "inbounds": [
     {
       "type": "anytls",
@@ -1671,7 +1786,7 @@ ${_tls_fields}
       }
     }
   ],
-  "outbounds": [${_outbound_json}]
+  "outbounds": [${_outbound_json}]${SB_BLOCK_ROUTE_JSON}
 }
 CFG
     then
@@ -3139,7 +3254,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.5.8${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.6.0${PLAIN}"
         echo -e "  ${DIM}sing-box native AnyTLS inbound${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
@@ -3201,6 +3316,7 @@ case "${1:-menu}" in
     quantumult|quantumultx) show_config quantumult ;;
     qrcode|qr) show_config qrcode ;;
     manage|service|config) manage_anytls ;;
+    apply-block) apply_block_policy ;;
     upgrade|update) upgrade_anytls ;;
     uninstall|remove) uninstall_anytls ;;
     menu|"") main_menu ;;

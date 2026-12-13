@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Hysteria2 Management Script
-# 版本：v2.5.8
+# 版本：v2.6.0
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -92,6 +92,10 @@ SERVICE_FILE="/etc/systemd/system/hysteria-server.service"
 OPENRC_SERVICE="/etc/init.d/hysteria-server"
 AUTO_UPDATE_SCRIPT="/usr/local/bin/hy2-autoupdate.sh"
 AUTO_UPDATE_LOG="/var/log/hy2-autoupdate.log"
+BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
+BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
+BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
 INSTALL_BACKUP_DIR=""
 INSTALL_ROLLBACK_ARMED=0
 INSTALL_PREV_INT_TRAP=""
@@ -1326,6 +1330,111 @@ is_cloudflare_domain() {
     printf '%s\n' "$_headers" | grep -qiE '^(cf-ray|cf-cache-status|cf-mitigated):|^server:[[:space:]]*cloudflare'
 }
 
+read_block_policy() {
+    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_LIST=""
+    local _k _v _line _d _nl=$'\n'
+    if [ -f "$BLOCK_POLICY_FILE" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            case "$_k" in
+                BLOCK_CN)      [ "$_v" = "1" ] && BLOCK_CN=1 ;;
+                BLOCK_BT)      [ "$_v" = "1" ] && BLOCK_BT=1 ;;
+                BLOCK_PRIVATE) [ "$_v" = "1" ] && BLOCK_PRIVATE=1 ;;
+                BLOCK_ADS)     [ "$_v" = "1" ] && BLOCK_ADS=1 ;;
+            esac
+        done < "$BLOCK_POLICY_FILE"
+    fi
+    if [ -f "$BLOCK_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+            _d="${_d#.}"
+            [ -n "$_d" ] || continue
+            printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || continue
+            printf '%s\n' "$_d" | grep -q '\.' || continue
+            BLOCK_DOMAINS_LIST="${BLOCK_DOMAINS_LIST}${_d}${_nl}"
+        done < "$BLOCK_DOMAINS_FILE"
+    fi
+}
+
+build_hy2_acl_block() {
+    HY2_ACL_BLOCK=""
+    read_block_policy
+    local _rules="" _need_geoip=0 _need_geosite=0 _d _nl=$'\n' _hdr=""
+    if [ -n "$BLOCK_DOMAINS_LIST" ]; then
+        while IFS= read -r _d; do
+            [ -n "$_d" ] || continue
+            _rules="${_rules}    - reject(suffix:${_d})${_nl}"
+        done <<EOF
+${BLOCK_DOMAINS_LIST}
+EOF
+    fi
+    if [ "$BLOCK_ADS" = "1" ] && [ -s "${HY2_RULES_DIR}/geosite.dat" ]; then
+        _rules="${_rules}    - reject(geosite:category-ads-all)${_nl}"
+        _need_geosite=1
+    fi
+    if [ "$BLOCK_CN" = "1" ] && [ -s "${HY2_RULES_DIR}/geosite.dat" ]; then
+        _rules="${_rules}    - reject(geosite:cn)${_nl}"
+        _need_geosite=1
+    fi
+    if [ "$BLOCK_CN" = "1" ] && [ -s "${HY2_RULES_DIR}/geoip.dat" ]; then
+        _rules="${_rules}    - reject(geoip:cn)${_nl}"
+        _need_geoip=1
+    fi
+    if [ "$BLOCK_PRIVATE" = "1" ]; then
+        _rules="${_rules}    - reject(127.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(10.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(172.16.0.0/12)${_nl}"
+        _rules="${_rules}    - reject(192.168.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(169.254.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(::1/128)${_nl}"
+        _rules="${_rules}    - reject(fc00::/7)${_nl}"
+        _rules="${_rules}    - reject(fe80::/10)${_nl}"
+    fi
+    if [ "$BLOCK_BT" = "1" ]; then
+        _rules="${_rules}    - reject(all, tcp/6881-6889)${_nl}"
+        _rules="${_rules}    - reject(all, udp/6881-6889)${_nl}"
+    fi
+    [ -n "$_rules" ] || return 0
+    _hdr="${_nl}${_nl}acl:${_nl}"
+    [ "$_need_geoip" = "1" ] && _hdr="${_hdr}  geoip: ${HY2_RULES_DIR}/geoip.dat${_nl}"
+    [ "$_need_geosite" = "1" ] && _hdr="${_hdr}  geosite: ${HY2_RULES_DIR}/geosite.dat${_nl}"
+    HY2_ACL_BLOCK="${_hdr}  inline:${_nl}${_rules%$_nl}"
+}
+
+apply_block_policy() {
+    [ -f "$HY_CONFIG" ] && [ -d "$HY_META" ] || return 0
+    read_config_vars || return 1
+    local _listen_addr _bak="${HY_CONFIG}.block.bak" _was_active=0 _url_host=""
+    _listen_addr=$(grep "^listen:" "$HY_CONFIG" | head -1 | sed 's/^listen:[[:space:]]*//')
+    [ -n "$_listen_addr" ] || _listen_addr=":${LISTEN_PORT}"
+    if grep -qE '^[[:space:]]*type:[[:space:]]*proxy([[:space:]]|$)' "$HY_CONFIG"; then
+        MASQUERADE_MODE="proxy"
+        _url_host=$(awk '/url:[[:space:]]*https?:\/\// { sub(/^.*https?:\/\//, ""); sub(/\/.*$/, ""); print; exit }' "$HY_CONFIG")
+        [ -n "$_url_host" ] && SNI="$_url_host"
+    else
+        MASQUERADE_MODE="string"
+    fi
+    cp -a "$HY_CONFIG" "$_bak" || return 1
+    if ! write_hy2_config "$_listen_addr"; then
+        mv -f "$_bak" "$HY_CONFIG"
+        echo -e "${RED}Hysteria2 拦截规则写入失败，已恢复原配置${PLAIN}"
+        return 1
+    fi
+    service_is_active && _was_active=1 || true
+    if [ "$_was_active" = "1" ]; then
+        service_restart || true
+        sleep 2
+        if ! service_is_active; then
+            mv -f "$_bak" "$HY_CONFIG"
+            service_restart || true
+            echo -e "${RED}Hysteria2 应用拦截规则后启动异常，已回滚${PLAIN}"
+            return 1
+        fi
+    fi
+    rm -f "$_bak"
+    echo -e "${GREEN}✓ Hysteria2 已同步服务端拦截规则${PLAIN}"
+    return 0
+}
+
 write_hy2_config() {
     local _listen_addr="$1" _config_dir _tmp_config _masq_block _outbound_block=""
     _config_dir=$(dirname "$HY_CONFIG")
@@ -1354,6 +1463,7 @@ outbounds:
       mode: 4
       bindIPv4: ${EGRESS_IP}"
     fi
+    build_hy2_acl_block
     if ! cat > "$_tmp_config" <<EOF
 listen: $_listen_addr
 
@@ -1369,7 +1479,7 @@ bandwidth:
   up: ${BW_UP} mbps
   down: ${BW_DOWN} mbps
 
-${_masq_block}${_outbound_block}
+${_masq_block}${_outbound_block}${HY2_ACL_BLOCK}
 EOF
     then
         rm -f "$_tmp_config"
@@ -2652,7 +2762,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}    Hysteria2 Management Script v2.5.8${PLAIN}"
+        echo -e "${GREEN}    Hysteria2 Management Script v2.6.0${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"
@@ -2700,6 +2810,7 @@ if [ "${EXPORT_LIB_ONLY:-0}" != "1" ]; then
         quantumult|quantumultx) show_config quantumult ;;
         qrcode|qr) show_config qrcode ;;
         manage|service|config) manage_hy2 ;;
+        apply-block) apply_block_policy ;;
         upgrade|update) upgrade_hy2 ;;
         uninstall|remove) uninstall_hy2 ;;
         menu|"") main_menu ;;

@@ -3,7 +3,7 @@
 #  EUserv IPv6-only Hysteria2 一键安装脚本
 #  项目地址: https://github.com/everett7623/hy2
 #  适用环境: EUserv 免费 IPv6-only VPS
-#  版本: v2.5.8
+#  版本: v2.6.0
 #  更新时间: 2026-11-26
 # ============================================================
 
@@ -66,8 +66,12 @@ HY2_CONFIG_DIR="/etc/hysteria"
 HY2_BIN="/usr/local/bin/hysteria"
 HY2_SERVICE="/etc/systemd/system/hysteria-server.service"
 CERT_DIR="/etc/hysteria/certs"
+BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
+BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
+BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
 LOG_FILE="/var/log/euserv_hy2_install.log"
-SCRIPT_VERSION="2.5.8"
+SCRIPT_VERSION="2.6.0"
 
 # NAT64 公共 DNS（纯IPv6机器临时访问IPv4资源）
 NAT64_DNS1="2001:67c:2b0::4"
@@ -661,6 +665,59 @@ generate_config() {
     url: https://${masquerade_domain}
     rewriteHost: true"
     fi
+    local _hy2_acl_block="" _blk_cn=0 _blk_bt=0 _blk_priv=0 _blk_ads=0 _k _v _line _d _rules="" _need_geoip=0 _need_geosite=0 _nl=$'\n' _hdr=""
+    if [ -f "$BLOCK_POLICY_FILE" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            case "$_k" in
+                BLOCK_CN)      [ "$_v" = "1" ] && _blk_cn=1 ;;
+                BLOCK_BT)      [ "$_v" = "1" ] && _blk_bt=1 ;;
+                BLOCK_PRIVATE) [ "$_v" = "1" ] && _blk_priv=1 ;;
+                BLOCK_ADS)     [ "$_v" = "1" ] && _blk_ads=1 ;;
+            esac
+        done < "$BLOCK_POLICY_FILE"
+    fi
+    if [ -f "$BLOCK_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(printf '%s' "$_line" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+            _d="${_d#.}"
+            [ -n "$_d" ] || continue
+            printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || continue
+            printf '%s\n' "$_d" | grep -q '\.' || continue
+            _rules="${_rules}    - reject(suffix:${_d})${_nl}"
+        done < "$BLOCK_DOMAINS_FILE"
+    fi
+    if [ "$_blk_ads" = "1" ] && [ -s "${HY2_RULES_DIR}/geosite.dat" ]; then
+        _rules="${_rules}    - reject(geosite:category-ads-all)${_nl}"
+        _need_geosite=1
+    fi
+    if [ "$_blk_cn" = "1" ] && [ -s "${HY2_RULES_DIR}/geosite.dat" ]; then
+        _rules="${_rules}    - reject(geosite:cn)${_nl}"
+        _need_geosite=1
+    fi
+    if [ "$_blk_cn" = "1" ] && [ -s "${HY2_RULES_DIR}/geoip.dat" ]; then
+        _rules="${_rules}    - reject(geoip:cn)${_nl}"
+        _need_geoip=1
+    fi
+    if [ "$_blk_priv" = "1" ]; then
+        _rules="${_rules}    - reject(127.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(10.0.0.0/8)${_nl}"
+        _rules="${_rules}    - reject(172.16.0.0/12)${_nl}"
+        _rules="${_rules}    - reject(192.168.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(169.254.0.0/16)${_nl}"
+        _rules="${_rules}    - reject(::1/128)${_nl}"
+        _rules="${_rules}    - reject(fc00::/7)${_nl}"
+        _rules="${_rules}    - reject(fe80::/10)${_nl}"
+    fi
+    if [ "$_blk_bt" = "1" ]; then
+        _rules="${_rules}    - reject(all, tcp/6881-6889)${_nl}"
+        _rules="${_rules}    - reject(all, udp/6881-6889)${_nl}"
+    fi
+    if [ -n "$_rules" ]; then
+        _hdr="${_nl}${_nl}acl:${_nl}"
+        [ "$_need_geoip" = "1" ] && _hdr="${_hdr}  geoip: ${HY2_RULES_DIR}/geoip.dat${_nl}"
+        [ "$_need_geosite" = "1" ] && _hdr="${_hdr}  geosite: ${HY2_RULES_DIR}/geosite.dat${_nl}"
+        _hy2_acl_block="${_hdr}  inline:${_nl}${_rules%$_nl}"
+    fi
     step "生成 Hysteria2 配置文件..."
     mkdir -p "$HY2_CONFIG_DIR"
 
@@ -694,7 +751,7 @@ quic:
   disablePathMTUDiscovery: false
 
 log:
-  level: warn
+  level: warn${_hy2_acl_block}
 EOF
     success "配置文件已生成: ${HY2_CONFIG_DIR}/config.yaml"
 }

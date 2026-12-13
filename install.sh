@@ -2,7 +2,7 @@
 #====================================================================================
 # 项目：Proxy Suite — 多协议一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.5.8
+# 版本：v2.6.0
 # GitHub  : https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -87,6 +87,13 @@ SHORTCUT_ALIAS_BIN="/usr/local/bin/sb"
 NET_CACHE_FILE="/root/singbox-tools/cache/netinfo"
 NET_CACHE_TTL=1800
 NET_INFO_LOADED=0
+BLOCK_POLICY_DIR="${BLOCK_POLICY_DIR:-/etc/proxy-suite}"
+BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
+BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
+SING_BOX_RULES_DIR="${SING_BOX_RULES_DIR:-/etc/sing-box/rules}"
+HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
+RULES_AUTO_UPDATE_SCRIPT="${RULES_AUTO_UPDATE_SCRIPT:-/usr/local/bin/proxy-suite-update-rules.sh}"
+RULES_AUTO_UPDATE_LOG="${RULES_AUTO_UPDATE_LOG:-/var/log/proxy-suite-rules-update.log}"
 
 # ============================================================
 # 基础工具
@@ -666,7 +673,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.5.8${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.0${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -1237,6 +1244,7 @@ backup_config() {
     local _items=""
     [ -d /etc/sing-box ] && _items="${_items} etc/sing-box"
     [ -d /etc/hysteria ] && _items="${_items} etc/hysteria"
+    [ -d /etc/proxy-suite ] && _items="${_items} etc/proxy-suite"
     [ -d /etc/shadowsocks-rust ] && _items="${_items} etc/shadowsocks-rust"
     [ -f /etc/shadowsocks.json ] && _items="${_items} etc/shadowsocks.json"
     [ -f /etc/systemd/system/vless-server.service ] && _items="${_items} etc/systemd/system/vless-server.service"
@@ -1265,7 +1273,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.5.8" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.6.0" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 
@@ -1634,7 +1642,493 @@ uninstall_menu() {
     done
 }
 
+# ============================================================
+# 服务端拦截 / 屏蔽管理（Sing-box 全家桶 + Hysteria 2）
+# ============================================================
+normalize_block_domain() {
+    local _raw="$1" _d
+    _d=$(printf '%s' "$_raw" | sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+    _d="${_d#http://}"
+    _d="${_d#https://}"
+    _d="${_d%%/*}"
+    _d="${_d%%:*}"
+    _d="${_d#\*.}"
+    _d="${_d#.}"
+    [ -n "$_d" ] || return 1
+    printf '%s\n' "$_d" | grep -qE '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$' || return 1
+    printf '%s\n' "$_d" | grep -q '\.' || return 1
+    printf '%s' "$_d"
+}
+
+read_block_policy() {
+    BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0; BLOCK_DOMAINS_COUNT=0
+    local _k _v _line _d
+    if [ -f "$BLOCK_POLICY_FILE" ]; then
+        while IFS='=' read -r _k _v || [ -n "$_k" ]; do
+            case "$_k" in
+                BLOCK_CN)      [ "$_v" = "1" ] && BLOCK_CN=1 ;;
+                BLOCK_BT)      [ "$_v" = "1" ] && BLOCK_BT=1 ;;
+                BLOCK_PRIVATE) [ "$_v" = "1" ] && BLOCK_PRIVATE=1 ;;
+                BLOCK_ADS)     [ "$_v" = "1" ] && BLOCK_ADS=1 ;;
+            esac
+        done < "$BLOCK_POLICY_FILE"
+    fi
+    if [ -f "$BLOCK_DOMAINS_FILE" ]; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            _d=$(normalize_block_domain "$_line" 2>/dev/null || true)
+            [ -n "$_d" ] && BLOCK_DOMAINS_COUNT=$((BLOCK_DOMAINS_COUNT + 1))
+        done < "$BLOCK_DOMAINS_FILE"
+    fi
+}
+
+write_block_policy() {
+    mkdir -p "$BLOCK_POLICY_DIR" || return 1
+    chmod 700 "$BLOCK_POLICY_DIR" 2>/dev/null || true
+    local _tmp
+    _tmp=$(mktemp "${BLOCK_POLICY_FILE}.new.XXXXXX" 2>/dev/null) || return 1
+    if ! cat > "$_tmp" <<EOF
+BLOCK_CN=${BLOCK_CN}
+BLOCK_BT=${BLOCK_BT}
+BLOCK_PRIVATE=${BLOCK_PRIVATE}
+BLOCK_ADS=${BLOCK_ADS}
+EOF
+    then
+        rm -f "$_tmp"
+        return 1
+    fi
+    chmod 600 "$_tmp" && mv -f "$_tmp" "$BLOCK_POLICY_FILE" || { rm -f "$_tmp"; return 1; }
+}
+
+download_rule_file() {
+    local _target="$1" _min_bytes="$2"
+    shift 2
+    local _dir _tmp _url _size
+    _dir=$(dirname "$_target")
+    mkdir -p "$_dir" || return 1
+    install_curl_if_missing || return 1
+    for _url in "$@"; do
+        _tmp=$(mktemp "${_target}.new.XXXXXX" 2>/dev/null) || return 1
+        if curl -fsSL --connect-timeout 15 --max-time 60 "$_url" -o "$_tmp" 2>/dev/null; then
+            _size=$(wc -c < "$_tmp" 2>/dev/null | tr -d ' ')
+            if [ "${_size:-0}" -ge "$_min_bytes" ]; then
+                chmod 644 "$_tmp" && mv -f "$_tmp" "$_target" && return 0
+            fi
+        fi
+        rm -f "$_tmp"
+    done
+    return 1
+}
+
+ensure_block_rules() {
+    local _force="${1:-0}" _need_sb_cn=0 _need_sb_ads=0 _need_hy2_geoip=0 _need_hy2_geosite=0 _ok=0
+    local _hy2_present=0
+    if [ -f /etc/hysteria/config.yaml ] || [ -x /usr/local/bin/hysteria ]; then
+        _hy2_present=1
+    fi
+    if [ "$BLOCK_CN" = "1" ]; then
+        _need_sb_cn=1
+        [ "$_hy2_present" = "1" ] && { _need_hy2_geoip=1; _need_hy2_geosite=1; }
+    fi
+    if [ "$BLOCK_ADS" = "1" ]; then
+        _need_sb_ads=1
+        [ "$_hy2_present" = "1" ] && _need_hy2_geosite=1
+    fi
+
+    if [ "$_need_sb_cn" = "1" ]; then
+        if [ "$_force" = "1" ] || [ ! -s "${SING_BOX_RULES_DIR}/geosite-cn.srs" ]; then
+            echo -e "  ${YELLOW}正在下载 sing-box 规则: geosite-cn.srs ...${PLAIN}"
+            download_rule_file "${SING_BOX_RULES_DIR}/geosite-cn.srs" 10000 \
+                "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" \
+                "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs" \
+                "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" || {
+                    echo -e "  ${RED}下载 geosite-cn.srs 失败${PLAIN}"
+                    _ok=1
+                }
+        fi
+        if [ "$_force" = "1" ] || [ ! -s "${SING_BOX_RULES_DIR}/geoip-cn.srs" ]; then
+            echo -e "  ${YELLOW}正在下载 sing-box 规则: geoip-cn.srs ...${PLAIN}"
+            download_rule_file "${SING_BOX_RULES_DIR}/geoip-cn.srs" 10000 \
+                "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" \
+                "https://fastly.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs" \
+                "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" || {
+                    echo -e "  ${RED}下载 geoip-cn.srs 失败${PLAIN}"
+                    _ok=1
+                }
+        fi
+    fi
+
+    if [ "$_need_sb_ads" = "1" ]; then
+        if [ "$_force" = "1" ] || [ ! -s "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" ]; then
+            echo -e "  ${YELLOW}正在下载 sing-box 规则: geosite-category-ads-all.srs ...${PLAIN}"
+            download_rule_file "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" 10000 \
+                "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" \
+                "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ads-all.srs" \
+                "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" || {
+                    echo -e "  ${RED}下载 geosite-category-ads-all.srs 失败${PLAIN}"
+                    _ok=1
+                }
+        fi
+    fi
+
+    if [ "$_need_hy2_geosite" = "1" ]; then
+        if [ "$_force" = "1" ] || [ ! -s "${HY2_RULES_DIR}/geosite.dat" ]; then
+            echo -e "  ${YELLOW}正在下载 Hysteria2 规则: geosite.dat ...${PLAIN}"
+            download_rule_file "${HY2_RULES_DIR}/geosite.dat" 100000 \
+                "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" \
+                "https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat" \
+                "https://gh-proxy.com/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" || {
+                    echo -e "  ${RED}下载 Hysteria2 geosite.dat 失败${PLAIN}"
+                    _ok=1
+                }
+        fi
+    fi
+
+    if [ "$_need_hy2_geoip" = "1" ]; then
+        if [ "$_force" = "1" ] || [ ! -s "${HY2_RULES_DIR}/geoip.dat" ]; then
+            echo -e "  ${YELLOW}正在下载 Hysteria2 规则: geoip.dat ...${PLAIN}"
+            download_rule_file "${HY2_RULES_DIR}/geoip.dat" 100000 \
+                "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" \
+                "https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geoip.dat" \
+                "https://gh-proxy.com/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" || {
+                    echo -e "  ${RED}下载 Hysteria2 geoip.dat 失败${PLAIN}"
+                    _ok=1
+                }
+        fi
+    fi
+
+    return "$_ok"
+}
+
+sync_rules_cron() {
+    command -v crontab >/dev/null 2>&1 || return 0
+    local _cur _cron_line
+    _cron_line="47 3 * * 1 ${RULES_AUTO_UPDATE_SCRIPT} >> ${RULES_AUTO_UPDATE_LOG} 2>&1"
+    if [ "$BLOCK_CN" = "1" ] || [ "$BLOCK_ADS" = "1" ]; then
+        cat > "$RULES_AUTO_UPDATE_SCRIPT" <<'RULES_EOF' || return 1
+#!/bin/sh
+set -u
+SB_DIR="/etc/sing-box/rules"
+HY_DIR="/etc/hysteria/rules"
+CHANGED_SB=0
+CHANGED_HY=0
+
+fetch_rule() {
+    _target="$1"; _min="$2"; shift 2
+    [ -f "$_target" ] || return 0
+    for _u in "$@"; do
+        _tmp="${_target}.tmp.$$"
+        if curl -fsSL --connect-timeout 15 --max-time 60 "$_u" -o "$_tmp" 2>/dev/null; then
+            _sz=$(wc -c < "$_tmp" 2>/dev/null | tr -d ' ')
+            if [ "${_sz:-0}" -ge "$_min" ]; then
+                if ! cmp -s "$_tmp" "$_target" 2>/dev/null; then
+                    chmod 644 "$_tmp" && mv -f "$_tmp" "$_target" && return 10
+                fi
+                rm -f "$_tmp"
+                return 0
+            fi
+        fi
+        rm -f "$_tmp"
+    done
+    return 1
+}
+
+fetch_rule "${SB_DIR}/geosite-cn.srs" 10000 \
+    "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" \
+    "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs" \
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
+[ "$?" = "10" ] && CHANGED_SB=1
+
+fetch_rule "${SB_DIR}/geoip-cn.srs" 10000 \
+    "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" \
+    "https://fastly.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs" \
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+[ "$?" = "10" ] && CHANGED_SB=1
+
+fetch_rule "${SB_DIR}/geosite-category-ads-all.srs" 10000 \
+    "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" \
+    "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ads-all.srs" \
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
+[ "$?" = "10" ] && CHANGED_SB=1
+
+fetch_rule "${HY_DIR}/geosite.dat" 100000 \
+    "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" \
+    "https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat" \
+    "https://gh-proxy.com/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+[ "$?" = "10" ] && CHANGED_HY=1
+
+fetch_rule "${HY_DIR}/geoip.dat" 100000 \
+    "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" \
+    "https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geoip.dat" \
+    "https://gh-proxy.com/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
+[ "$?" = "10" ] && CHANGED_HY=1
+
+if [ "$CHANGED_SB" = "1" ]; then
+    for _svc in vless-server anytls-server proxy-server landing-server; do
+        if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$_svc" 2>/dev/null; then
+            systemctl restart "$_svc" 2>/dev/null || true
+        elif command -v rc-service >/dev/null 2>&1 && rc-service "$_svc" status >/dev/null 2>&1; then
+            rc-service "$_svc" restart >/dev/null 2>&1 || true
+        fi
+    done
+fi
+if [ "$CHANGED_HY" = "1" ]; then
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet hysteria-server 2>/dev/null; then
+        systemctl restart hysteria-server 2>/dev/null || true
+    elif command -v rc-service >/dev/null 2>&1 && rc-service hysteria-server status >/dev/null 2>&1; then
+        rc-service hysteria-server restart >/dev/null 2>&1 || true
+    fi
+fi
+RULES_EOF
+        chmod +x "$RULES_AUTO_UPDATE_SCRIPT"
+        _cur=$(crontab -l 2>/dev/null | grep -vF "$RULES_AUTO_UPDATE_SCRIPT" || true)
+        { [ -n "$_cur" ] && printf '%s\n' "$_cur"; printf '%s\n' "$_cron_line"; } | crontab - 2>/dev/null || true
+    else
+        _cur=$(crontab -l 2>/dev/null | grep -vF "$RULES_AUTO_UPDATE_SCRIPT" || true)
+        if [ -n "$_cur" ]; then
+            printf '%s\n' "$_cur" | crontab - 2>/dev/null || true
+        else
+            crontab -r 2>/dev/null || true
+        fi
+    fi
+}
+
+apply_block_to_all_protocols() {
+    local _applied=0 _failed=0
+    if [ -f /etc/sing-box/vless.json ] && [ -f /etc/sing-box/vless-meta/config.env ]; then
+        _applied=$((_applied + 1))
+        run_script "VLESS" "$VLESS_URL" "apply-block" || _failed=$((_failed + 1))
+    fi
+    if [ -f /etc/sing-box/anytls.json ] && [ -f /etc/sing-box/anytls-meta/config.env ]; then
+        _applied=$((_applied + 1))
+        run_script "AnyTLS" "$ANYTLS_URL" "apply-block" || _failed=$((_failed + 1))
+    fi
+    if [ -f /etc/sing-box/proxy.json ] && [ -f /etc/sing-box/proxy-meta/config.env ]; then
+        _applied=$((_applied + 1))
+        run_script "HTTP/SOCKS" "$PROXY_URL" "apply-block" || _failed=$((_failed + 1))
+    fi
+    if [ -f /etc/sing-box/landing.json ] && [ -f /etc/sing-box/landing-meta/config.env ]; then
+        _applied=$((_applied + 1))
+        run_script "家宽 / 落地中转" "$LANDING_URL" "apply-block" || _failed=$((_failed + 1))
+    fi
+    if [ -f /etc/hysteria/config.yaml ] && [ -d /etc/hysteria/meta ]; then
+        _applied=$((_applied + 1))
+        run_script "Hysteria2" "$HY2_URL" "apply-block" || _failed=$((_failed + 1))
+    fi
+    echo ""
+    if [ "$_applied" -eq 0 ]; then
+        echo -e "  ${GREEN}[OK] 拦截策略已保存；后续安装协议将自动继承当前规则。${PLAIN}"
+    elif [ "$_failed" -eq 0 ]; then
+        echo -e "  ${GREEN}[OK] 已同步生效到 ${_applied} 个已安装协议（重装或改配置将自动继承）。${PLAIN}"
+    else
+        echo -e "  ${YELLOW}[WARN] ${_applied} 个协议中有 ${_failed} 个同步失败（失败项已自动回滚原配置）。${PLAIN}"
+    fi
+}
+
+manage_block_domains() {
+    local _changed=0
+    while true; do
+        show_header
+        echo -e "  ${WHITE}${BOLD}自定义域名黑名单${PLAIN}"
+        echo -e "  ${DIM}按域名后缀匹配（如填 baidu.com 会同时拦截 *.baidu.com），sing-box 与 Hysteria 2 共用。${PLAIN}"
+        echo ""
+        local -a _domains=()
+        local _line _d _i=0
+        if [ -f "$BLOCK_DOMAINS_FILE" ]; then
+            while IFS= read -r _line || [ -n "$_line" ]; do
+                _d=$(normalize_block_domain "$_line" 2>/dev/null || true)
+                [ -n "$_d" ] && _domains+=("$_d")
+            done < "$BLOCK_DOMAINS_FILE"
+        fi
+        if [ "${#_domains[@]}" -eq 0 ]; then
+            echo -e "  ${DIM}当前列表为空${PLAIN}"
+        else
+            echo -e "  ${YELLOW}当前已屏蔽域名（共 ${#_domains[@]} 条）：${PLAIN}"
+            while [ "$_i" -lt "${#_domains[@]}" ]; do
+                echo -e "    $((_i + 1)). ${_domains[$_i]}"
+                _i=$((_i + 1))
+            done
+        fi
+        echo ""
+        menu_item 1 "添加域名" "支持空格或逗号分隔多个域名"
+        menu_item 2 "删除域名" "输入编号或域名"
+        menu_item 3 "清空自定义黑名单"
+        menu_item 0 "返回上一级"
+        echo ""
+        read -r -p "  请选择 [0-3]: " _dopt
+        case "$_dopt" in
+            1)
+                local _raw_in _tok _norm _added=0 _tmp_f
+                read -r -p "  请输入要屏蔽的域名（多个用空格或逗号分隔，0 取消）: " _raw_in
+                case "$_raw_in" in ""|0|q|Q) continue ;; esac
+                mkdir -p "$BLOCK_POLICY_DIR"
+                _tmp_f=$(mktemp "${BLOCK_DOMAINS_FILE}.new.XXXXXX" 2>/dev/null) || continue
+                [ -f "$BLOCK_DOMAINS_FILE" ] && cp -f "$BLOCK_DOMAINS_FILE" "$_tmp_f"
+                for _tok in $(printf '%s' "$_raw_in" | tr ',;' '  '); do
+                    _norm=$(normalize_block_domain "$_tok" 2>/dev/null || true)
+                    if [ -z "$_norm" ]; then
+                        echo -e "  ${YELLOW}跳过无效域名: ${_tok}${PLAIN}"
+                        continue
+                    fi
+                    if grep -qxF "$_norm" "$_tmp_f" 2>/dev/null; then
+                        echo -e "  ${DIM}已存在: ${_norm}${PLAIN}"
+                        continue
+                    fi
+                    printf '%s\n' "$_norm" >> "$_tmp_f"
+                    _added=$((_added + 1))
+                done
+                if [ "$_added" -gt 0 ]; then
+                    chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$BLOCK_DOMAINS_FILE"
+                    _changed=1
+                    echo -e "  ${GREEN}已新增 ${_added} 条域名${PLAIN}"
+                else
+                    rm -f "$_tmp_f"
+                fi
+                sleep 1
+                ;;
+            2)
+                [ "${#_domains[@]}" -eq 0 ] && { echo -e "  ${YELLOW}列表为空${PLAIN}"; sleep 1; continue; }
+                local _del_in _del_target="" _tmp_f
+                read -r -p "  请输入要删除的编号或域名（0 取消）: " _del_in
+                case "$_del_in" in ""|0|q|Q) continue ;; esac
+                if printf '%s\n' "$_del_in" | grep -qE '^[0-9]+$' && [ "$_del_in" -ge 1 ] && [ "$_del_in" -le "${#_domains[@]}" ]; then
+                    _del_target="${_domains[$((_del_in - 1))]}"
+                else
+                    _del_target=$(normalize_block_domain "$_del_in" 2>/dev/null || true)
+                fi
+                if [ -z "$_del_target" ]; then
+                    echo -e "  ${RED}未匹配到有效编号或域名${PLAIN}"; sleep 1; continue
+                fi
+                _tmp_f=$(mktemp "${BLOCK_DOMAINS_FILE}.new.XXXXXX" 2>/dev/null) || continue
+                grep -vxF "$_del_target" "$BLOCK_DOMAINS_FILE" > "$_tmp_f" 2>/dev/null || true
+                chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$BLOCK_DOMAINS_FILE"
+                _changed=1
+                echo -e "  ${GREEN}已移除: ${_del_target}${PLAIN}"
+                sleep 1
+                ;;
+            3)
+                rm -f "$BLOCK_DOMAINS_FILE"
+                _changed=1
+                echo -e "  ${GREEN}已清空自定义域名黑名单${PLAIN}"
+                sleep 1
+                ;;
+            0|q|Q)
+                if [ "$_changed" = "1" ]; then
+                    read_block_policy
+                    apply_block_to_all_protocols
+                    pause_return
+                fi
+                return 0
+                ;;
+            *) echo -e "  ${RED}无效选项${PLAIN}"; sleep 1 ;;
+        esac
+    done
+}
+
+block_toggle_chip() {
+    if [ "$1" = "1" ]; then
+        printf '%b%s 已开启%b' "$GREEN" "$GLYPH_DOT" "$PLAIN"
+    else
+        printf '%b%s 未开启%b' "$DIM" "$GLYPH_HOLLOW" "$PLAIN"
+    fi
+}
+
+block_policy_menu() {
+    while true; do
+        read_block_policy
+        show_header
+        echo -e "  ${WHITE}${BOLD}服务端拦截 / 屏蔽管理${PLAIN}  ${DIM}Sing-box 全家桶 + Hysteria 2${PLAIN}"
+        echo -e "  ${DIM}默认全部关闭；开启后所有已装协议即时同步，后续重装或改配置自动继承。${PLAIN}"
+        echo ""
+        echo -e "  ${BOLD}当前拦截状态${PLAIN}"
+        echo -e "    中国大陆域名 + IP : $(block_toggle_chip "$BLOCK_CN")    ${DIM}防国内 App / 全局漏流回国${PLAIN}"
+        echo -e "    BT / PT 种子下载  : $(block_toggle_chip "$BLOCK_BT")    ${DIM}防 DMCA / 版权投诉封机${PLAIN}"
+        echo -e "    内网 / 私有 IP    : $(block_toggle_chip "$BLOCK_PRIVATE")    ${DIM}防扫描宿主机与云 Metadata${PLAIN}"
+        echo -e "    广告与追踪域名    : $(block_toggle_chip "$BLOCK_ADS")    ${DIM}geosite-category-ads-all${PLAIN}"
+        echo -e "    自定义域名黑名单  : ${WHITE}${BLOCK_DOMAINS_COUNT} 条${PLAIN}"
+        echo ""
+        menu_item 1 "切换：屏蔽中国大陆域名 + IP" "geosite-cn + geoip-cn 双重拦截"
+        menu_item 2 "切换：屏蔽 BT / PT 种子下载" "sing-box 协议嗅探 + HY2 BT 端口"
+        menu_item 3 "切换：屏蔽内网 / 私有 IP" "拦截 127/10/172.16/192.168/169.254"
+        menu_item 4 "切换：屏蔽广告与追踪域名" "geosite-category-ads-all"
+        menu_item 5 "管理自定义域名黑名单" "当前 ${BLOCK_DOMAINS_COUNT} 条"
+        menu_item 6 "立即同步到全部已装协议" "校验配置并热重启，失败自动回滚"
+        menu_item 7 "更新本地规则库（.srs / .dat）" "多源下载并校验，失败保留旧版"
+        menu_item 8 "一键全部关闭并恢复直连"
+        menu_item 0 "返回主菜单"
+        echo ""
+        read -r -p "  请选择 [0-8]: " _bopt
+        case "$_bopt" in
+            1)
+                local _prev="$BLOCK_CN"
+                [ "$BLOCK_CN" = "1" ] && BLOCK_CN=0 || BLOCK_CN=1
+                if [ "$BLOCK_CN" = "1" ] && ! ensure_block_rules 0; then
+                    BLOCK_CN="$_prev"
+                    echo -e "  ${RED}规则文件下载失败，已取消开启（原有配置未受影响）${PLAIN}"
+                    pause_return
+                    continue
+                fi
+                write_block_policy && sync_rules_cron && apply_block_to_all_protocols
+                pause_return
+                ;;
+            2)
+                [ "$BLOCK_BT" = "1" ] && BLOCK_BT=0 || BLOCK_BT=1
+                write_block_policy && apply_block_to_all_protocols
+                pause_return
+                ;;
+            3)
+                [ "$BLOCK_PRIVATE" = "1" ] && BLOCK_PRIVATE=0 || BLOCK_PRIVATE=1
+                write_block_policy && apply_block_to_all_protocols
+                pause_return
+                ;;
+            4)
+                local _prev="$BLOCK_ADS"
+                [ "$BLOCK_ADS" = "1" ] && BLOCK_ADS=0 || BLOCK_ADS=1
+                if [ "$BLOCK_ADS" = "1" ] && ! ensure_block_rules 0; then
+                    BLOCK_ADS="$_prev"
+                    echo -e "  ${RED}广告规则文件下载失败，已取消开启（原有配置未受影响）${PLAIN}"
+                    pause_return
+                    continue
+                fi
+                write_block_policy && sync_rules_cron && apply_block_to_all_protocols
+                pause_return
+                ;;
+            5) manage_block_domains ;;
+            6)
+                if ! ensure_block_rules 0; then
+                    echo -e "  ${YELLOW}[WARN] 部分规则文件未就绪，将按已存在的本地规则同步${PLAIN}"
+                fi
+                sync_rules_cron
+                apply_block_to_all_protocols
+                pause_return
+                ;;
+            7)
+                if [ "$BLOCK_CN" != "1" ] && [ "$BLOCK_ADS" != "1" ]; then
+                    echo -e "  ${YELLOW}当前未开启中国大陆或广告规则屏蔽，无需更新规则库。${PLAIN}"
+                    pause_return
+                    continue
+                fi
+                if ensure_block_rules 1; then
+                    echo -e "  ${GREEN}[OK] 本地规则库已更新${PLAIN}"
+                    apply_block_to_all_protocols
+                else
+                    echo -e "  ${RED}部分规则库更新失败（已保留原有可用规则）${PLAIN}"
+                fi
+                pause_return
+                ;;
+            8)
+                BLOCK_CN=0; BLOCK_BT=0; BLOCK_PRIVATE=0; BLOCK_ADS=0
+                rm -f "$BLOCK_DOMAINS_FILE"
+                write_block_policy && sync_rules_cron && apply_block_to_all_protocols
+                pause_return
+                ;;
+            0|q|Q) return 0 ;;
+            *) echo -e "  ${RED}无效选项${PLAIN}"; sleep 1 ;;
+        esac
+    done
+}
+
 main_menu() {
+    local MENU_KEY_WIDTH=2
     while true; do
         # 先统计状态，标题行的运行 / 未装计数才是本轮的；网络信息走缓存，不会每次联网。
         get_status
@@ -1655,9 +2149,10 @@ main_menu() {
         menu_item 7 "备份 / 恢复" "配置归档，失败可回滚"
         menu_item 8 "更新 / 升级中心" "脚本缓存与协议核心"
         menu_item 9 "卸载 / 清理中心" "按协议移除，或清空配置"
+        menu_item 10 "服务端拦截 / 屏蔽" "屏蔽回国、BT、内网、广告与黑名单"
         menu_item 0 "退出"
         echo ""
-        printf '  %b请输入选项 [0-9 / r]: %b' "$YELLOW" "$PLAIN"
+        printf '  %b请输入选项 [0-10 / r]: %b' "$YELLOW" "$PLAIN"
         read -r choice
 
         case "$choice" in
@@ -1671,13 +2166,14 @@ main_menu() {
             7) backup_restore_menu ;;
             8) update_menu ;;
             9) uninstall_menu ;;
+            10) block_policy_menu ;;
             0|q|quit|exit)
                 echo ""
                 echo -e "${DIM}感谢使用 Proxy Suite，再见！${PLAIN}"
                 echo ""
                 exit 0
                 ;;
-            *) echo -e "${RED}无效选项，请输入 0-9 或 r${PLAIN}"; sleep 1 ;;
+            *) echo -e "${RED}无效选项，请输入 0-10 或 r${PLAIN}"; sleep 1 ;;
         esac
     done
 }

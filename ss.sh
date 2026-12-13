@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Shadowsocks-Rust Management Script
-# 版本：v2.5.8
+# 版本：v2.6.0
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -2429,7 +2429,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.5.8${PLAIN}"
+        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.6.0${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"

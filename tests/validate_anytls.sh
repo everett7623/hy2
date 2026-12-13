@@ -744,4 +744,48 @@ grep -q '"inet4_bind_address": "203.0.113.20"' "$ANYTLS_CONFIG"
 ( ! grep -q '"bind_interface"' "$ANYTLS_CONFIG" )
 )
 
+# ---------------------------------------------------------------------------
+# 服务端拦截 / 屏蔽策略：默认关闭不生成 route；开启后输出合法 sing-box 1.12+ 规则且缺失 .srs 时不误引用
+# ---------------------------------------------------------------------------
+(
+ANYTLS_LIB_ONLY=1 . ./anytls.sh
+_d=$(mktemp -d)
+trap 'rm -rf "$_d"' EXIT
+ANYTLS_DIR="$_d/sb"; ANYTLS_CONFIG="$ANYTLS_DIR/anytls.json"; ANYTLS_META="$ANYTLS_DIR/meta"; ANYTLS_CERT_DIR="$ANYTLS_DIR/cert"
+BLOCK_POLICY_DIR="$_d/policy"; BLOCK_POLICY_FILE="$BLOCK_POLICY_DIR/block.env"; BLOCK_DOMAINS_FILE="$BLOCK_POLICY_DIR/block-domains.txt"
+SING_BOX_RULES_DIR="$_d/rules"
+mkdir -p "$BLOCK_POLICY_DIR" "$SING_BOX_RULES_DIR"
+LISTEN_PORT=24443; EXT_PORT=24443; PASSWORD=BlockTest1234; NAT_MODE=0; BIND_FAMILY=v4; BIND_INTERFACE=eth0
+INGRESS_IP=""; EGRESS_IP=""; LISTEN_HOST=0.0.0.0; PUBLIC_IP=203.0.113.20; PUBLIC_IPV6=""
+SERVER_NAME=www.amd.com; CERT_MODE=self_signed; CERT_PATH="$ANYTLS_CERT_DIR/cert.pem"; KEY_PATH="$ANYTLS_CERT_DIR/key.pem"; MANAGED_SING_BOX=1
+
+# 1. 默认未配置策略文件：不输出 route / rule_set
+write_config
+( ! grep -q '"route"' "$ANYTLS_CONFIG" )
+
+# 2. 开启 CN/ADS 但磁盘无 .srs 文件：不得引用不存在的 .srs，仅生效 BT/PRIVATE/自定义域名
+printf 'BLOCK_CN=1\nBLOCK_BT=1\nBLOCK_PRIVATE=1\nBLOCK_ADS=1\n' > "$BLOCK_POLICY_FILE"
+printf 'baidu.com\n# 注释\nEXAMPLE.ORG\ninvalid_no_dot\n' > "$BLOCK_DOMAINS_FILE"
+write_config
+grep -q '"protocol": \["bittorrent"\]' "$ANYTLS_CONFIG"
+grep -q '"ip_is_private": true' "$ANYTLS_CONFIG"
+grep -q '"domain_suffix": \["baidu.com", "example.org"\]' "$ANYTLS_CONFIG"
+( ! grep -q '"rule_set"' "$ANYTLS_CONFIG" )
+
+# 3. 规则 .srs 就绪后：输出完整 local binary rule_set 与 sniff/resolve/reject
+printf 'dummy' > "$SING_BOX_RULES_DIR/geosite-cn.srs"
+printf 'dummy' > "$SING_BOX_RULES_DIR/geoip-cn.srs"
+printf 'dummy' > "$SING_BOX_RULES_DIR/geosite-category-ads-all.srs"
+write_config
+grep -q '"action": "sniff"' "$ANYTLS_CONFIG"
+grep -q '"rule_set": \["geosite-cn"\]' "$ANYTLS_CONFIG"
+grep -q '"rule_set": \["geoip-cn"\]' "$ANYTLS_CONFIG"
+grep -q '"rule_set": \["geosite-category-ads-all"\]' "$ANYTLS_CONFIG"
+grep -q '"type": "local", "format": "binary"' "$ANYTLS_CONFIG"
+grep -q '"action": "resolve", "server": "local"' "$ANYTLS_CONFIG"
+if python3 -c 'import json' >/dev/null 2>&1; then
+    python3 -m json.tool "$ANYTLS_CONFIG" >/dev/null
+fi
+)
+
 echo "AnyTLS behavior validation passed."

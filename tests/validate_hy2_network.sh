@@ -467,4 +467,40 @@ list_local_public_ipv4s | grep -qx '203.0.113.20 eth0'
 list_local_public_ipv4s | grep -qx '198.51.100.30 eth0'
 )
 
+# ---------------------------------------------------------------------------
+# 服务端拦截 / 屏蔽策略：Hysteria 2 ACL 生成（CN / BT / 私有 IP / 广告 / 自定义域名）
+# ---------------------------------------------------------------------------
+(
+_bd=$(mktemp -d)
+trap 'rm -rf "$_bd"' EXIT
+BLOCK_POLICY_DIR="$_bd/policy"; BLOCK_POLICY_FILE="$BLOCK_POLICY_DIR/block.env"; BLOCK_DOMAINS_FILE="$BLOCK_POLICY_DIR/block-domains.txt"
+HY2_RULES_DIR="$_bd/rules"
+mkdir -p "$BLOCK_POLICY_DIR" "$HY2_RULES_DIR"
+EGRESS_IP=203.0.113.20; INGRESS_IP=198.51.100.30; PASSWORD=testpass; BW_UP=50; BW_DOWN=100; SNI=example.com; MASQUERADE_MODE=string
+
+# 默认关闭不生成 acl
+write_hy2_config '198.51.100.30:24446'
+( ! grep -q '^acl:$' "$HY_CONFIG" )
+
+# 开启全套但未放 .dat 文件：不引用 geoip/geosite 路径，保留私有 IP/BT/自定义域名
+printf 'BLOCK_CN=1\nBLOCK_BT=1\nBLOCK_PRIVATE=1\nBLOCK_ADS=1\n' > "$BLOCK_POLICY_FILE"
+printf 'baidu.com\n' > "$BLOCK_DOMAINS_FILE"
+write_hy2_config '198.51.100.30:24446'
+grep -q '^acl:$' "$HY_CONFIG"
+grep -qF 'reject(suffix:baidu.com)' "$HY_CONFIG"
+grep -qF 'reject(127.0.0.0/8)' "$HY_CONFIG"
+grep -qF 'reject(all, udp/6881-6889)' "$HY_CONFIG"
+( ! grep -q '^  geoip:' "$HY_CONFIG" )
+
+# 放齐 geoip.dat + geosite.dat 后输出完整 CN / 广告拦截
+printf 'dummy' > "$HY2_RULES_DIR/geoip.dat"
+printf 'dummy' > "$HY2_RULES_DIR/geosite.dat"
+write_hy2_config '198.51.100.30:24446'
+grep -qF "  geoip: ${HY2_RULES_DIR}/geoip.dat" "$HY_CONFIG"
+grep -qF "  geosite: ${HY2_RULES_DIR}/geosite.dat" "$HY_CONFIG"
+grep -qF 'reject(geosite:cn)' "$HY_CONFIG"
+grep -qF 'reject(geoip:cn)' "$HY_CONFIG"
+grep -qF 'reject(geosite:category-ads-all)' "$HY_CONFIG"
+)
+
 echo 'Hysteria 2 network validation passed.'

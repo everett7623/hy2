@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.5.8"
+EXPECTED_VERSION="v2.6.0"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -677,8 +677,23 @@ grep -q '^print_big_title()' install.sh
 grep -q 'NO_COLOR' install.sh
 grep -q 'SB_ASCII' install.sh
 grep -q 'r|R) load_net_info 1 ;;' install.sh
-# 服务管理（含 [11] Realm）、更新中心（含 [10]）、卸载中心以外若再有两位数编号菜单须同步此计数。
-[ "$(grep -c '^    local MENU_KEY_WIDTH=2$' install.sh)" -eq 3 ]
+# 主菜单（含 [10]）、服务管理（含 [11] Realm）、更新中心（含 [10]）、卸载中心以外若再有两位数编号菜单须同步此计数。
+[ "$(grep -c '^    local MENU_KEY_WIDTH=2$' install.sh)" -eq 4 ]
+# 服务端拦截 / 屏蔽管理（Sing-box 全家桶 + Hysteria 2）
+grep -q '^block_policy_menu()' install.sh
+grep -q '^normalize_block_domain()' install.sh
+for _bs in anytls.sh vless.sh proxy.sh landing.sh hy2.sh; do
+    grep -q 'apply-block) apply_block_policy ;;' "$_bs"
+done
+rules_tmp=$(mktemp)
+awk '
+    /cat > "\$RULES_AUTO_UPDATE_SCRIPT" <<'\''RULES_EOF'\''/ { capture=1; next }
+    capture && /^RULES_EOF$/ { exit }
+    capture { print }
+' install.sh > "$rules_tmp"
+[ -s "$rules_tmp" ]
+bash -n "$rules_tmp"
+rm -f "$rules_tmp"
 # 返回主菜单曾每次重新联网探测 IP / 地区（常等 1–3 秒）：get_status 只能读缓存，不得直接探测。
 ! sed -n '/^get_status() {/,/^}$/p' install.sh | grep -qE 'probe_public_ip|get_ip_country'
 # 大字标题为天蓝纯色：v2.1.0 的青→蓝→紫逐行渐变在终端里色带明显、显得杂乱。
@@ -686,7 +701,7 @@ grep -q 'r|R) load_net_info 1 ;;' install.sh
 # 大字标题只用 █：带阴影线的字体（╗ ═ ║ ╚）在不少终端字体里画成断续细线，字母显得碎。
 ! sed -n '/^print_big_title() {/,/^}$/p' install.sh | grep -qF -e '╗' -e '═' -e '║' -e '╚' -e '╝' -e '╔'
 ui_tmp=$(mktemp -d)
-for _fn in menu_item status_chip load_net_info save_net_cache get_country_name init_ui terminal_ambiguous_wide term_cols print_rule print_big_title; do
+for _fn in menu_item status_chip load_net_info save_net_cache get_country_name init_ui terminal_ambiguous_wide term_cols print_rule print_big_title normalize_block_domain; do
     awk -v name="$_fn" '
         index($0, name "() {") == 1 { capture = 1 }
         capture { print }
@@ -720,6 +735,11 @@ bash -n "$ui_tmp/ui.sh"
     [ "$(menu_item 1 '服务管理')" = "  <K> 1 </> <B>服务管理</>" ]
     [ "$(menu_item 0 '退出')" = "  <X> 0 </> <B>退出</>" ]
     [ "$(MENU_KEY_WIDTH=2 menu_item 1 'VLESS')" = "  <K>  1 </> <B>VLESS</>" ]
+    # 域名黑名单规范化校验（剥离协议/路径/通配符、小写化、拒绝非法输入）
+    [ "$(normalize_block_domain 'https://*.Baidu.COM/path?q=1')" = "baidu.com" ]
+    [ "$(normalize_block_domain '.Example.Org')" = "example.org" ]
+    ! normalize_block_domain 'nodot'
+    ! normalize_block_domain 'bad domain.com'
     # 行内说明只在宽屏出现；窄屏（手机 SSH）省略，避免一项折成两行
     DIM='<D>'
     term_cols() { printf 80; }
