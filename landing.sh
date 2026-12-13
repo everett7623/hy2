@@ -1,7 +1,7 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 版本：v2.6.1
+# 版本：v2.6.2
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -5885,7 +5885,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.6.1${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.6.2${PLAIN}"
         echo -e "  ${DIM}双机中转（WireGuard / TCP）· 单机双 IP 分流${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

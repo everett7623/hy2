@@ -3,7 +3,7 @@
 #  EUserv IPv6-only Hysteria2 一键安装脚本
 #  项目地址: https://github.com/everett7623/hy2
 #  适用环境: EUserv 免费 IPv6-only VPS
-#  版本: v2.6.1
+#  版本: v2.6.2
 #  更新时间: 2026-11-26
 # ============================================================
 
@@ -71,7 +71,7 @@ BLOCK_POLICY_FILE="${BLOCK_POLICY_FILE:-${BLOCK_POLICY_DIR}/block.env}"
 BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}"
 HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
 LOG_FILE="/var/log/euserv_hy2_install.log"
-SCRIPT_VERSION="2.6.1"
+SCRIPT_VERSION="2.6.2"
 
 # NAT64 公共 DNS（纯IPv6机器临时访问IPv4资源）
 NAT64_DNS1="2001:67c:2b0::4"

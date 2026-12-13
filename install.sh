@@ -2,7 +2,7 @@
 #====================================================================================
 # 项目：Proxy Suite — 多协议一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.6.1
+# 版本：v2.6.2
 # GitHub  : https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
 # 更新日期: 2026-12-12
@@ -673,7 +673,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.1${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.2${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -1273,7 +1273,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.6.1" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.6.2" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 
@@ -1702,7 +1702,7 @@ EOF
 download_rule_file() {
     local _target="$1" _min_bytes="$2"
     shift 2
-    local _dir _tmp _url _size
+    local _dir _tmp _url _size _magic=""
     _dir=$(dirname "$_target")
     mkdir -p "$_dir" || return 1
     install_curl_if_missing || return 1
@@ -1711,6 +1711,15 @@ download_rule_file() {
         if curl -fsSL --connect-timeout 15 --max-time 60 "$_url" -o "$_tmp" 2>/dev/null; then
             _size=$(wc -c < "$_tmp" 2>/dev/null | tr -d ' ')
             if [ "${_size:-0}" -ge "$_min_bytes" ]; then
+                case "$_target" in
+                    *.srs)
+                        _magic=$(dd bs=3 count=1 < "$_tmp" 2>/dev/null || true)
+                        if [ "$_magic" != "SRS" ]; then
+                            rm -f "$_tmp"
+                            continue
+                        fi
+                        ;;
+                esac
                 chmod 644 "$_tmp" && mv -f "$_tmp" "$_target" && return 0
             fi
         fi
@@ -1737,7 +1746,7 @@ ensure_block_rules() {
     if [ "$_need_sb_cn" = "1" ]; then
         if [ "$_force" = "1" ] || [ ! -s "${SING_BOX_RULES_DIR}/geosite-cn.srs" ]; then
             echo -e "  ${YELLOW}正在下载 sing-box 规则: geosite-cn.srs ...${PLAIN}"
-            download_rule_file "${SING_BOX_RULES_DIR}/geosite-cn.srs" 10000 \
+            download_rule_file "${SING_BOX_RULES_DIR}/geosite-cn.srs" 1024 \
                 "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" \
                 "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs" \
                 "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" || {
@@ -1747,7 +1756,7 @@ ensure_block_rules() {
         fi
         if [ "$_force" = "1" ] || [ ! -s "${SING_BOX_RULES_DIR}/geoip-cn.srs" ]; then
             echo -e "  ${YELLOW}正在下载 sing-box 规则: geoip-cn.srs ...${PLAIN}"
-            download_rule_file "${SING_BOX_RULES_DIR}/geoip-cn.srs" 10000 \
+            download_rule_file "${SING_BOX_RULES_DIR}/geoip-cn.srs" 1024 \
                 "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" \
                 "https://fastly.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs" \
                 "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" || {
@@ -1760,10 +1769,11 @@ ensure_block_rules() {
     if [ "$_need_sb_ads" = "1" ]; then
         if [ "$_force" = "1" ] || [ ! -s "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" ]; then
             echo -e "  ${YELLOW}正在下载 sing-box 规则: geosite-category-ads-all.srs ...${PLAIN}"
-            download_rule_file "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" 10000 \
+            download_rule_file "${SING_BOX_RULES_DIR}/geosite-category-ads-all.srs" 1024 \
                 "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" \
                 "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ads-all.srs" \
-                "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" || {
+                "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" \
+                "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs" || {
                     echo -e "  ${RED}下载 geosite-category-ads-all.srs 失败${PLAIN}"
                     _ok=1
                 }
@@ -1820,6 +1830,15 @@ fetch_rule() {
         if curl -fsSL --connect-timeout 15 --max-time 60 "$_u" -o "$_tmp" 2>/dev/null; then
             _sz=$(wc -c < "$_tmp" 2>/dev/null | tr -d ' ')
             if [ "${_sz:-0}" -ge "$_min" ]; then
+                case "$_target" in
+                    *.srs)
+                        _magic=$(dd bs=3 count=1 < "$_tmp" 2>/dev/null || true)
+                        if [ "$_magic" != "SRS" ]; then
+                            rm -f "$_tmp"
+                            continue
+                        fi
+                        ;;
+                esac
                 if ! cmp -s "$_tmp" "$_target" 2>/dev/null; then
                     chmod 644 "$_tmp" && mv -f "$_tmp" "$_target" && return 10
                 fi
@@ -1832,22 +1851,23 @@ fetch_rule() {
     return 1
 }
 
-fetch_rule "${SB_DIR}/geosite-cn.srs" 10000 \
+fetch_rule "${SB_DIR}/geosite-cn.srs" 1024 \
     "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" \
     "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-cn.srs" \
     "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
 [ "$?" = "10" ] && CHANGED_SB=1
 
-fetch_rule "${SB_DIR}/geoip-cn.srs" 10000 \
+fetch_rule "${SB_DIR}/geoip-cn.srs" 1024 \
     "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" \
     "https://fastly.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs" \
     "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
 [ "$?" = "10" ] && CHANGED_SB=1
 
-fetch_rule "${SB_DIR}/geosite-category-ads-all.srs" 10000 \
+fetch_rule "${SB_DIR}/geosite-category-ads-all.srs" 1024 \
     "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" \
     "https://fastly.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ads-all.srs" \
-    "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs" \
+    "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs"
 [ "$?" = "10" ] && CHANGED_SB=1
 
 fetch_rule "${HY_DIR}/geosite.dat" 100000 \

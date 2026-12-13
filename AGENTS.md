@@ -8,7 +8,7 @@ Read `docs/ARCHITECTURE.md`, `CONTRIBUTING.md`, and the relevant sections of `do
 
 ## Current version
 
-v2.6.1 (2026-12-13)
+v2.6.2 (2026-12-13)
 
 ## Project overview
 
@@ -84,7 +84,7 @@ Every commit that changes code, tests, or documentation MUST increment the unifi
 Fastest way to verify no stale version string remains:
 
 ```bash
-grep -rnF "v2.6.1" --include="*.sh" --include="*.md" --include="*.bash" . | grep -v CHANGELOG.md
+grep -rnF "v2.6.2" --include="*.sh" --include="*.md" --include="*.bash" . | grep -v CHANGELOG.md
 ```
 
 ## Testing and validation
