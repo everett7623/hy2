@@ -511,4 +511,24 @@ _ln_block=$(grep -nF 'reject(suffix:baidu.com)' "$HY_CONFIG" | head -1 | cut -d:
 [ "$_ln_allow" -lt "$_ln_block" ]
 )
 
+# 端口跳跃与含单引号密码读取回归：应取起始端口 20000（非结束端口 50000），并保留密码内单引号
+(
+_hd=$(mktemp -d)
+trap 'rm -rf "$_hd"' EXIT
+HY_CONFIG="$_hd/config.yaml"
+HY_META="$_hd/meta"
+mkdir -p "$HY_META"
+cat > "$HY_CONFIG" <<'YAML'
+listen: :20000-50000
+auth:
+  type: password
+  password: "ab'cd&12"
+YAML
+printf '198.51.100.10\n' > "$HY_META/public_ip"
+LISTEN_PORT=""; PASSWORD=""
+read_config_vars
+[ "$LISTEN_PORT" = "20000" ]
+[ "$PASSWORD" = "ab'cd&12" ]
+)
+
 echo 'Hysteria 2 network validation passed.'

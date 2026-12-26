@@ -6,7 +6,7 @@ cd "$ROOT"
 
 SCRIPTS="install.sh hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh realm.sh euservhy2.sh"
 HELPER_SCRIPTS="tests/helpers/validators.bash tests/helpers/generators.bash tests/validate_recovery.sh tests/validate_restore.sh tests/validate_autoupdate.sh tests/validate_landing.sh tests/validate_realm.sh"
-EXPECTED_VERSION="v2.6.3"
+EXPECTED_VERSION="v2.6.4"
 EXPECTED_VERSION_NUMBER="${EXPECTED_VERSION#v}"
 REQUIRED_DOCS="
 README.md
@@ -103,6 +103,16 @@ for script in $SCRIPTS; do
         echo "Unsupported compatibility construct found: $script" >&2
         exit 1
     fi
+
+    # BusyBox find 不支持 GNU -quit，BusyBox mktemp 要求 XXXXXX 位于模板末尾（不能带 .sh/.tar.xz 后缀）
+    if grep -qE 'find[[:space:]].*[[:space:]]-quit([[:space:]]|$)' "$script"; then
+        echo "BusyBox-incompatible find -quit found: $script" >&2
+        exit 1
+    fi
+    if grep -qE 'mktemp[[:space:]][^#]*XXXXXX\.[A-Za-z0-9]+' "$script"; then
+        echo "BusyBox-incompatible mktemp suffix found: $script" >&2
+        exit 1
+    fi
 done
 
 for script in hy2.sh ss.sh anytls.sh vless.sh proxy.sh landing.sh; do
@@ -143,6 +153,11 @@ grep -q '^shared_proxy_service_restart()' vless.sh
 # 否则旧进程继续持有已被替换的二进制，失败时也无法一并回滚。
 grep -q '^shared_landing_service_restart()' anytls.sh
 grep -q '^shared_landing_service_restart()' vless.sh
+grep -q '^shared_realm_node_service_restart()' anytls.sh
+grep -q '^shared_realm_node_service_restart()' vless.sh
+grep -q 'shared_service_restart realm-node /usr/local/bin/realm-node' proxy.sh
+grep -q 'shared_service_restart realm-node /usr/local/bin/realm-node' landing.sh
+grep -q '^valid_port()' euservhy2.sh
 grep -q 'shared_landing_service_is_active && _landing_was_active=1' anytls.sh
 grep -q 'shared_landing_service_is_active && _landing_was_active=1' vless.sh
 grep -q 'shared_service_is_active landing-server && _landing_was_active=1' proxy.sh

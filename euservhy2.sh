@@ -3,8 +3,8 @@
 #  EUserv IPv6-only Hysteria2 一键安装脚本
 #  项目地址: https://github.com/everett7623/hy2
 #  适用环境: EUserv 免费 IPv6-only VPS
-#  版本: v2.6.3
-#  更新时间: 2026-11-26
+#  版本: v2.6.4
+#  更新时间: 2026-12-26
 # ============================================================
 
 # ============================================================
@@ -72,7 +72,7 @@ BLOCK_DOMAINS_FILE="${BLOCK_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/block-domains.txt}
 ALLOW_DOMAINS_FILE="${ALLOW_DOMAINS_FILE:-${BLOCK_POLICY_DIR}/allow-domains.txt}"
 HY2_RULES_DIR="${HY2_RULES_DIR:-/etc/hysteria/rules}"
 LOG_FILE="/var/log/euserv_hy2_install.log"
-SCRIPT_VERSION="2.6.3"
+SCRIPT_VERSION="2.6.4"
 
 # NAT64 公共 DNS（纯IPv6机器临时访问IPv4资源）
 NAT64_DNS1="2001:67c:2b0::4"
@@ -277,9 +277,11 @@ enable_nat64_dns() {
         : > /etc/resolv.conf.hy2absent || return 1
     fi
     DNS_PATCHED=1
-    trap restore_dns EXIT
-    trap 'restore_dns; exit 130' INT
-    trap 'restore_dns; exit 143' TERM
+    if [ "${UPGRADE_RECOVERY_ACTIVE:-0}" != "1" ]; then
+        trap restore_dns EXIT
+        trap 'restore_dns; exit 130' INT
+        trap 'restore_dns; exit 143' TERM
+    fi
     if ! cat > /etc/resolv.conf <<EOF
 # euservhy2.sh NAT64 临时配置，安装后自动恢复
 nameserver ${NAT64_DNS1}
@@ -311,7 +313,9 @@ restore_dns() {
         return 1
     fi
     DNS_PATCHED=0
-    trap - EXIT INT TERM
+    if [ "${UPGRADE_RECOVERY_ACTIVE:-0}" != "1" ]; then
+        trap - EXIT INT TERM
+    fi
     success "DNS 已恢复原始配置"
     return 0
 }
@@ -605,13 +609,22 @@ generate_self_signed_cert() {
     local ipv6_addr
     ipv6_addr=$(_get_real_ipv6)
 
-    # 修复：-addext 在 Debian 10 老版 openssl 不支持，加版本判断
-    local openssl_ver
-    openssl_ver=$(openssl version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1 | tr -d '.')
+    # 修复：-addext 在 Debian 10 老版 openssl (< 1.1.1) 不支持，按主/次/修订版本号判断
+    local openssl_addext=0
+    if openssl version 2>/dev/null | awk '
+        match($0, /[0-9]+\.[0-9]+\.[0-9]+/) {
+            split(substr($0, RSTART, RLENGTH), v, ".")
+            if (v[1] + 0 > 1 || (v[1] + 0 == 1 && (v[2] + 0 > 1 || (v[2] + 0 == 1 && v[3] + 0 >= 1)))) exit 0
+            exit 1
+        }
+        END { exit 1 }
+    '; then
+        openssl_addext=1
+    fi
     local san="DNS:${domain}"
     [ -n "$ipv6_addr" ] && san="${san},IP:${ipv6_addr}"
 
-    if [ "${openssl_ver:-0}" -ge 111 ]; then
+    if [ "$openssl_addext" -eq 1 ]; then
         # openssl >= 1.1.1 支持 -addext
         openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
             -keyout "${CERT_DIR}/private.key" \
@@ -802,6 +815,13 @@ EOF
 # ============================================================
 #  防火墙（ip6tables 优先）
 # ============================================================
+valid_port() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
 configure_firewall() {
     local port="$1"
     valid_port "$port" || { error "无效的防火墙端口: ${port}"; return 1; }
@@ -867,7 +887,15 @@ _read_node_conf() {
     local _conf="${HY2_CONFIG_DIR}/node.conf"
     NODE_PORT=""; NODE_PASSWORD=""; NODE_DOMAIN=""; NODE_MASQUERADE=""
     [ ! -f "$_conf" ] && return 1
-    while IFS='=' read -r _key _val; do
+    local _line _key _val
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            *=*)
+                _key="${_line%%=*}"
+                _val="${_line#*=}"
+                ;;
+            *) continue ;;
+        esac
         case "$_key" in
             NODE_PORT)         NODE_PORT="$_val" ;;
             NODE_PASSWORD)     NODE_PASSWORD="$_val" ;;
@@ -912,11 +940,12 @@ show_node_info() {
     local password="${NODE_PASSWORD}"
     local sni="${NODE_DOMAIN:-bing.com}"
 
-    local country full_node name_encoded hy2_link qr_url qrcode_png safe_password safe_sni safe_node
+    local country full_node name_encoded pass_encoded hy2_link qr_url qrcode_png safe_password safe_sni safe_node
     country=$(get_country_code "$ipv6_raw")
     full_node=$(generate_node_name "$country" "$node_name" "EUserv-HY2" "IPv6")
     name_encoded=$(uri_encode "$full_node")
-    local hy2_link="hysteria2://${password}@${ipv6_bracket}:${port}/?insecure=1&sni=${sni}#${name_encoded}"
+    pass_encoded=$(uri_encode "$password")
+    hy2_link="hysteria2://${pass_encoded}@${ipv6_bracket}:${port}/?insecure=1&sni=${sni}#${name_encoded}"
     qr_url=$(generate_online_qrcode_url "$hy2_link")
     safe_password=$(yaml_single_quote_escape "$password")
     safe_sni=$(yaml_single_quote_escape "$sni")
@@ -1315,11 +1344,13 @@ do_upgrade() {
         systemctl start hysteria-server 2>/dev/null || true
         warn "已尝试恢复旧版本服务，请检查状态"
     }
+    UPGRADE_RECOVERY_ACTIVE=1
     trap __upgrade_recover EXIT INT TERM
 
     systemctl stop hysteria-server 2>/dev/null
     # 备份失败就没有回滚路径了，必须在覆盖二进制之前中止，并把刚停掉的服务拉回来。
     if ! cp "$HY2_BIN" "${HY2_BIN}.bak" 2>/dev/null; then
+        UPGRADE_RECOVERY_ACTIVE=0
         trap - EXIT INT TERM
         systemctl start hysteria-server 2>/dev/null || true
         error "无法备份现有二进制，已取消升级（未做任何改动）"
@@ -1358,6 +1389,7 @@ do_upgrade() {
     fi
 
     # 恢复仍失败时保留退出重试与备份，不能宣告整个升级流程完成。
+    UPGRADE_RECOVERY_ACTIVE=0
     if ! restore_dns; then
         trap restore_dns EXIT
         trap 'restore_dns; exit 130' INT
@@ -1448,9 +1480,9 @@ run_warp_script() {
 
         [ "$warp_opt" = "0" ] && return
 
-        # 修复：用 mktemp 避免 /tmp/menu.sh 冲突；wget失败给出明确提示
+        # 修复：用 mktemp 避免 /tmp/menu.sh 冲突；无后缀兼容 BusyBox mktemp
         local warp_script
-        warp_script=$(mktemp /tmp/warp_XXXXXX.sh)
+        warp_script=$(mktemp /tmp/warp_XXXXXX)
         info "下载 fscarmen WARP 脚本..."
         if ! wget -q --timeout=30 \
             "https://gitlab.com/fscarmen/warp/-/raw/main/menu.sh" \

@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：HTTP/SOCKS Proxy Management Script
-# 版本：v2.6.3
+# 版本：v2.6.4
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 更新日期: 2026-12-12
+# 更新日期: 2026-12-26
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -575,18 +575,25 @@ detect_warp() {
 }
 
 check_egress_ip() {
-    local _default=""
+    local _default="" _expected="${EGRESS_IP:-${PUBLIC_IP:-}}"
     [ -z "${DEFAULT_EGRESS_IPV4:-}" ] && DEFAULT_EGRESS_IPV4=$(get_default_public_ipv4 2>/dev/null || true)
     _default="${DEFAULT_EGRESS_IPV4:-}"
     echo -e "${GREEN}出站自检${PLAIN}"
     echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
-    [ -n "${PUBLIC_IP:-}" ] && echo -e "  节点入口 IPv4 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
+    if [ -n "${INGRESS_IP:-}" ] && [ -n "${EGRESS_IP:-}" ]; then
+        echo -e "  入口 IPv4     : ${YELLOW}${INGRESS_IP}${PLAIN}（客户端连接）"
+        echo -e "  出口绑定 IPv4 : ${GREEN}${EGRESS_IP}${PLAIN}（inet4_bind_address）"
+    else
+        [ -n "${PUBLIC_IP:-}" ] && echo -e "  节点入口 IPv4 : ${YELLOW}${PUBLIC_IP}${PLAIN}"
+    fi
     [ -n "$_default" ] && echo -e "  默认出站 IPv4 : ${YELLOW}${_default}${PLAIN}"
-    [ -n "${BIND_INTERFACE:-}" ] && echo -e "  绑定网卡      : ${GREEN}${BIND_INTERFACE}${PLAIN}"
-    if [ -n "${PUBLIC_IP:-}" ] && [ -n "$_default" ] && [ "$PUBLIC_IP" != "$_default" ]; then
-        echo -e "${RED}[WARN] 默认出站 IP (${_default}) 与节点 IP (${PUBLIC_IP}) 不一致。${PLAIN}"
+    [ -z "${EGRESS_IP:-}" ] && [ -n "${BIND_INTERFACE:-}" ] && echo -e "  绑定网卡      : ${GREEN}${BIND_INTERFACE}${PLAIN}"
+    if [ -n "${EGRESS_IP:-}" ]; then
+        echo -e "  ${GREEN}[OK] 单机双 IP 模式已按源地址绑定 ${EGRESS_IP} 出站${PLAIN}"
+    elif [ -n "$_expected" ] && [ -n "$_default" ] && [ "$_expected" != "$_default" ]; then
+        echo -e "${RED}[WARN] 默认出站 IP (${_default}) 与节点 IP (${_expected}) 不一致。${PLAIN}"
         echo -e "${RED}        流媒体（如 Netflix）可能提示 proxy/VPN；已尽量绑定原生网卡出站。${PLAIN}"
-    elif [ -n "${PUBLIC_IP:-}" ] && [ -n "$_default" ]; then
+    elif [ -n "$_expected" ] && [ -n "$_default" ]; then
         echo -e "  ${GREEN}[OK] 出站 IP 与节点 IP 一致${PLAIN}"
     fi
     if [ -n "${PUBLIC_IP:-}" ] && [ -n "${PUBLIC_IPV6:-}" ]; then
@@ -977,15 +984,14 @@ detect_network() {
 
 
 validate_allow_ips() {
-    local _raw="$1" _item _ip _prefix
+    local _raw="$1" _item _ip _prefix _count=0
     [ -z "$_raw" ] && return 0
-    local _old_ifs="$IFS"
-    IFS=','
-    for _item in $_raw; do
-        IFS="$_old_ifs"
+    while IFS= read -r _item; do
         _item=$(printf '%s' "$_item" | tr -d '[:space:]')
-        [ -z "$_item" ] && { IFS="$_old_ifs"; return 1; }
+        [ -n "$_item" ] || return 1
+        _count=$((_count + 1))
         case "$_item" in
+            */*/*) return 1 ;;
             */*)
                 _ip="${_item%/*}"
                 _prefix="${_item#*/}"
@@ -996,70 +1002,90 @@ validate_allow_ips() {
                 _prefix=""
                 ;;
         esac
-        if printf '%s' "$_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
-            [ -n "$_prefix" ] && [ "$_prefix" -gt 32 ] && return 1
-        elif printf '%s' "$_ip" | grep -qE '^[0-9A-Fa-f:]+$' && printf '%s' "$_ip" | grep -q ':'; then
-            [ -n "$_prefix" ] && [ "$_prefix" -gt 128 ] && return 1
+        if is_valid_ipv4 "$_ip"; then
+            [ -z "$_prefix" ] || [ "$_prefix" -le 32 ] || return 1
+        elif is_valid_ipv6 "$_ip"; then
+            [ -z "$_prefix" ] || [ "$_prefix" -le 128 ] || return 1
         else
             return 1
         fi
-        IFS=','
-    done
-    IFS="$_old_ifs"
-    return 0
+    done <<EOF
+$(printf '%s\n' "$_raw" | tr ',' '\n')
+EOF
+    [ "$_count" -gt 0 ]
 }
 
 apply_allow_ips_firewall() {
-    local _port="$1" _raw="$2" _item _old_ifs="$IFS"
+    local _port="$1" _raw="$2" _fw_meta="$PROXY_META/firewall" _item _fam _rule
     [ -z "$_raw" ] && return 1
+    mkdir -p "$_fw_meta" 2>/dev/null || return 1
     if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-        IFS=','
-        for _item in $_raw; do
-            IFS="$_old_ifs"
+        while IFS= read -r _item; do
             _item=$(printf '%s' "$_item" | tr -d '[:space:]')
-            [ -z "$_item" ] && continue
-            local _fam="ipv4"
+            [ -n "$_item" ] || continue
+            _fam="ipv4"
             printf '%s' "$_item" | grep -q ':' && _fam="ipv6"
-            firewall-cmd --permanent --add-rich-rule="rule family=\"${_fam}\" source address=\"${_item}\" port protocol=\"tcp\" port=\"${_port}\" accept" >/dev/null 2>&1 || return 1
-            IFS=','
-        done
-        IFS="$_old_ifs"
+            _rule="rule family=\"${_fam}\" source address=\"${_item}\" port protocol=\"tcp\" port=\"${_port}\" accept"
+            firewall-cmd --permanent --add-rich-rule="$_rule" >/dev/null 2>&1 || return 1
+            grep -qxF "$_rule" "$_fw_meta/firewalld-allow-${_port}-tcp" 2>/dev/null || \
+                printf '%s\n' "$_rule" >> "$_fw_meta/firewalld-allow-${_port}-tcp"
+        done <<EOF
+$(printf '%s\n' "$_raw" | tr ',' '\n')
+EOF
         firewall-cmd --reload >/dev/null 2>&1 || return 1
         echo -e "  ${GREEN}[OK] firewalld 已按白名单放行 tcp/${_port} (${_raw})${PLAIN}"
         return 0
     fi
     if command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -qE '^Status:[[:space:]]+active[[:space:]]*$'; then
-        IFS=','
-        for _item in $_raw; do
-            IFS="$_old_ifs"
+        while IFS= read -r _item; do
             _item=$(printf '%s' "$_item" | tr -d '[:space:]')
-            [ -z "$_item" ] && continue
+            [ -n "$_item" ] || continue
             LC_ALL=C ufw allow from "$_item" to any port "$_port" proto tcp >/dev/null 2>&1 || return 1
-            IFS=','
-        done
-        IFS="$_old_ifs"
+            grep -qxF "$_item" "$_fw_meta/ufw-allow-${_port}-tcp" 2>/dev/null || \
+                printf '%s\n' "$_item" >> "$_fw_meta/ufw-allow-${_port}-tcp"
+        done <<EOF
+$(printf '%s\n' "$_raw" | tr ',' '\n')
+EOF
         echo -e "  ${GREEN}[OK] ufw 已按白名单放行 tcp/${_port} (${_raw})${PLAIN}"
         return 0
     fi
     if command -v iptables >/dev/null 2>&1; then
-        IFS=','
-        for _item in $_raw; do
-            IFS="$_old_ifs"
+        # 先在链尾追加默认 DROP，再在链首插入白名单 ACCEPT，确保非白名单源被拦截
+        if ! iptables -C INPUT -p tcp --dport "$_port" -j DROP >/dev/null 2>&1; then
+            iptables -A INPUT -p tcp --dport "$_port" -j DROP >/dev/null 2>&1 || return 1
+            : > "$_fw_meta/iptables4-drop-${_port}-tcp"
+        fi
+        if [ "$HAS_IPV6" = "1" ] && command -v ip6tables >/dev/null 2>&1; then
+            if ! ip6tables -C INPUT -p tcp --dport "$_port" -j DROP >/dev/null 2>&1; then
+                ip6tables -A INPUT -p tcp --dport "$_port" -j DROP >/dev/null 2>&1 || true
+                : > "$_fw_meta/iptables6-drop-${_port}-tcp"
+            fi
+        fi
+        while IFS= read -r _item; do
             _item=$(printf '%s' "$_item" | tr -d '[:space:]')
-            [ -z "$_item" ] && continue
+            [ -n "$_item" ] || continue
             if printf '%s' "$_item" | grep -q ':'; then
                 if command -v ip6tables >/dev/null 2>&1; then
                     ip6tables -C INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || \
                         ip6tables -I INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || return 1
+                    grep -qxF "$_item" "$_fw_meta/iptables6-allow-${_port}-tcp" 2>/dev/null || \
+                        printf '%s\n' "$_item" >> "$_fw_meta/iptables6-allow-${_port}-tcp"
                 fi
             else
                 iptables -C INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || \
                     iptables -I INPUT -p tcp -s "$_item" --dport "$_port" -j ACCEPT >/dev/null 2>&1 || return 1
+                grep -qxF "$_item" "$_fw_meta/iptables4-allow-${_port}-tcp" 2>/dev/null || \
+                    printf '%s\n' "$_item" >> "$_fw_meta/iptables4-allow-${_port}-tcp"
             fi
-            IFS=','
-        done
-        IFS="$_old_ifs"
-        echo -e "  ${GREEN}[OK] iptables 已按白名单放行 tcp/${_port} (${_raw})${PLAIN}"
+        done <<EOF
+$(printf '%s\n' "$_raw" | tr ',' '\n')
+EOF
+        if command -v netfilter-persistent >/dev/null 2>&1; then
+            netfilter-persistent save >/dev/null 2>&1 || echo -e "  ${YELLOW}! 规则已生效，但持久化保存失败${PLAIN}"
+        elif [ -f /etc/sysconfig/iptables ] && command -v service >/dev/null 2>&1; then
+            service iptables save >/dev/null 2>&1 || echo -e "  ${YELLOW}! 规则已生效，但持久化保存失败${PLAIN}"
+        fi
+        echo -e "  ${GREEN}[OK] iptables 已按白名单放行并拦截其他来源 tcp/${_port} (${_raw})${PLAIN}"
         return 0
     fi
     echo -e "  ${YELLOW}! 未检测到启用的本机防火墙；请在云安全组手工配置来源白名单 (${_raw}) -> tcp/${_port}${PLAIN}"
@@ -1151,7 +1177,7 @@ open_ports() {
 }
 
 close_ports() {
-    local _port="$1"
+    local _port="$1" _line
     local _fw_meta="$PROXY_META/firewall"
     validate_port "$_port" || return 0
 
@@ -1160,17 +1186,54 @@ close_ports() {
         firewall-cmd --reload >/dev/null 2>&1 || true
         rm -f "$_fw_meta/firewalld-${_port}-tcp"
     fi
+    if [ -f "$_fw_meta/firewalld-allow-${_port}-tcp" ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            [ -n "$_line" ] || continue
+            firewall-cmd --permanent --remove-rich-rule="$_line" >/dev/null 2>&1 || true
+        done < "$_fw_meta/firewalld-allow-${_port}-tcp"
+        firewall-cmd --reload >/dev/null 2>&1 || true
+        rm -f "$_fw_meta/firewalld-allow-${_port}-tcp"
+    fi
     if [ -f "$_fw_meta/ufw-${_port}-tcp" ] && command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -qE '^Status:[[:space:]]+active[[:space:]]*$'; then
         ufw delete allow "${_port}/tcp" >/dev/null 2>&1 || true
         rm -f "$_fw_meta/ufw-${_port}-tcp"
+    fi
+    if [ -f "$_fw_meta/ufw-allow-${_port}-tcp" ] && command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -qE '^Status:[[:space:]]+active[[:space:]]*$'; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            [ -n "$_line" ] || continue
+            LC_ALL=C ufw delete allow from "$_line" to any port "$_port" proto tcp >/dev/null 2>&1 || true
+        done < "$_fw_meta/ufw-allow-${_port}-tcp"
+        rm -f "$_fw_meta/ufw-allow-${_port}-tcp"
     fi
     if [ -f "$_fw_meta/iptables4-${_port}-tcp" ] && command -v iptables >/dev/null 2>&1; then
         iptables -D INPUT -p tcp --dport "${_port}" -j ACCEPT >/dev/null 2>&1 || true
         rm -f "$_fw_meta/iptables4-${_port}-tcp"
     fi
+    if [ -f "$_fw_meta/iptables4-allow-${_port}-tcp" ] && command -v iptables >/dev/null 2>&1; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            [ -n "$_line" ] || continue
+            iptables -D INPUT -p tcp -s "$_line" --dport "${_port}" -j ACCEPT >/dev/null 2>&1 || true
+        done < "$_fw_meta/iptables4-allow-${_port}-tcp"
+        rm -f "$_fw_meta/iptables4-allow-${_port}-tcp"
+    fi
+    if [ -f "$_fw_meta/iptables4-drop-${_port}-tcp" ] && command -v iptables >/dev/null 2>&1; then
+        iptables -D INPUT -p tcp --dport "${_port}" -j DROP >/dev/null 2>&1 || true
+        rm -f "$_fw_meta/iptables4-drop-${_port}-tcp"
+    fi
     if [ -f "$_fw_meta/iptables6-${_port}-tcp" ] && command -v ip6tables >/dev/null 2>&1; then
         ip6tables -D INPUT -p tcp --dport "${_port}" -j ACCEPT >/dev/null 2>&1 || true
         rm -f "$_fw_meta/iptables6-${_port}-tcp"
+    fi
+    if [ -f "$_fw_meta/iptables6-allow-${_port}-tcp" ] && command -v ip6tables >/dev/null 2>&1; then
+        while IFS= read -r _line || [ -n "$_line" ]; do
+            [ -n "$_line" ] || continue
+            ip6tables -D INPUT -p tcp -s "$_line" --dport "${_port}" -j ACCEPT >/dev/null 2>&1 || true
+        done < "$_fw_meta/iptables6-allow-${_port}-tcp"
+        rm -f "$_fw_meta/iptables6-allow-${_port}-tcp"
+    fi
+    if [ -f "$_fw_meta/iptables6-drop-${_port}-tcp" ] && command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -D INPUT -p tcp --dport "${_port}" -j DROP >/dev/null 2>&1 || true
+        rm -f "$_fw_meta/iptables6-drop-${_port}-tcp"
     fi
     if command -v netfilter-persistent >/dev/null 2>&1; then
         netfilter-persistent save >/dev/null 2>&1 || true
@@ -1664,10 +1727,14 @@ build_singbox_block_fragments() {
 apply_block_policy() {
     [ -f "$PROXY_CONFIG" ] && [ -f "$PROXY_META/config.env" ] || return 0
     read_config || return 1
-    local _bak="${PROXY_CONFIG}.block.bak" _was_active=0
-    cp -a "$PROXY_CONFIG" "$_bak" || return 1
+    local _bak="${PROXY_CONFIG}.block.bak" _meta_bak="${PROXY_META}/config.env.block.bak" _was_active=0
+    cp -a "$PROXY_CONFIG" "$_bak" && cp -a "$PROXY_META/config.env" "$_meta_bak" || {
+        rm -f "$_bak" "$_meta_bak"
+        return 1
+    }
     if ! write_config || ! check_config; then
         mv -f "$_bak" "$PROXY_CONFIG"
+        mv -f "$_meta_bak" "$PROXY_META/config.env"
         echo -e "${RED}HTTP/SOCKS 拦截规则校验失败，已恢复原配置${PLAIN}"
         return 1
     fi
@@ -1675,12 +1742,13 @@ apply_block_policy() {
     if [ "$_was_active" = "1" ]; then
         if ! service_restart || ! wait_for_health; then
             mv -f "$_bak" "$PROXY_CONFIG"
+            mv -f "$_meta_bak" "$PROXY_META/config.env"
             service_restart || true
             echo -e "${RED}HTTP/SOCKS 应用拦截规则后启动异常，已回滚${PLAIN}"
             return 1
         fi
     fi
-    rm -f "$_bak"
+    rm -f "$_bak" "$_meta_bak"
     echo -e "${GREEN}✓ HTTP/SOCKS 已同步服务端拦截规则${PLAIN}"
     return 0
 }
@@ -1771,7 +1839,15 @@ read_config() {
     [ -f "$PROXY_CONFIG" ] && [ -f "$PROXY_META/config.env" ] || return 1
     INGRESS_IP=""
     EGRESS_IP=""
-    while IFS='=' read -r _key _value; do
+    local _line _key _value
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            *=*)
+                _key="${_line%%=*}"
+                _value="${_line#*=}"
+                ;;
+            *) continue ;;
+        esac
         case "$_key" in
             LISTEN_PORT) LISTEN_PORT="$_value" ;;
             EXT_PORT) EXT_PORT="$_value" ;;
@@ -2492,7 +2568,7 @@ show_node() {
         v6|IPv6|ipv6) _ip_type="IPv6" ;;
         *)            _ip_type="IPv4" ;;
     esac
-    _country=$(get_country_code "$PUBLIC_IP" "$PUBLIC_IPV6")
+    _country=$(get_country_code "${EGRESS_IP:-$PUBLIC_IP}" "$PUBLIC_IPV6")
     _server_name=$(generate_server_name)
     _node_http=$(generate_node_name "$_country" "$_server_name" "HTTP" "$_ip_type")
     _node_socks=$(generate_node_name "$_country" "$_server_name" "SOCKS5" "$_ip_type")
@@ -2635,7 +2711,7 @@ _upgrade_core_locked() {
     get_latest_version || return 1
 
     local _current_version _latest_version _was_active=0
-    local _anytls_was_active=0 _vless_was_active=0 _landing_was_active=0
+    local _anytls_was_active=0 _vless_was_active=0 _landing_was_active=0 _realm_node_was_active=0
     local _restart_failed=0 _was_managed="$MANAGED_SING_BOX"
     _current_version=$(get_installed_version)
     _latest_version="${LAST_VERSION_TAG#v}"
@@ -2652,6 +2728,7 @@ _upgrade_core_locked() {
     shared_service_is_active anytls-server && _anytls_was_active=1 || true
     shared_service_is_active vless-server && _vless_was_active=1 || true
     shared_service_is_active landing-server && _landing_was_active=1 || true
+    shared_service_is_active realm-node && _realm_node_was_active=1 || true
     if ! download_singbox; then
         mv -f "${SING_BOX_BIN}.bak" "$SING_BOX_BIN" 2>/dev/null || true
         MANAGED_SING_BOX="$_was_managed"
@@ -2675,19 +2752,24 @@ _upgrade_core_locked() {
     if [ "$_landing_was_active" = "1" ]; then
         shared_service_restart landing-server /usr/local/bin/landing-server || _restart_failed=1
     fi
-    if [ "$_was_active" = "1" ] || [ "$_anytls_was_active" = "1" ] || [ "$_vless_was_active" = "1" ] || [ "$_landing_was_active" = "1" ]; then
+    if [ "$_realm_node_was_active" = "1" ]; then
+        shared_service_restart realm-node /usr/local/bin/realm-node || _restart_failed=1
+    fi
+    if [ "$_was_active" = "1" ] || [ "$_anytls_was_active" = "1" ] || [ "$_vless_was_active" = "1" ] || [ "$_landing_was_active" = "1" ] || [ "$_realm_node_was_active" = "1" ]; then
         sleep 2
     fi
     [ "$_was_active" = "0" ] || wait_for_health || _restart_failed=1
     [ "$_anytls_was_active" = "0" ] || shared_service_is_active anytls-server || _restart_failed=1
     [ "$_vless_was_active" = "0" ] || shared_service_is_active vless-server || _restart_failed=1
     [ "$_landing_was_active" = "0" ] || shared_service_is_active landing-server || _restart_failed=1
+    [ "$_realm_node_was_active" = "0" ] || shared_service_is_active realm-node || _restart_failed=1
     if [ "$_restart_failed" = "1" ]; then
         mv -f "${SING_BOX_BIN}.bak" "$SING_BOX_BIN" 2>/dev/null || true
         [ "$_was_active" = "0" ] || service_restart || true
         [ "$_anytls_was_active" = "0" ] || shared_service_restart anytls-server /usr/local/bin/anytls-server || true
         [ "$_vless_was_active" = "0" ] || shared_service_restart vless-server /usr/local/bin/vless-server || true
         [ "$_landing_was_active" = "0" ] || shared_service_restart landing-server /usr/local/bin/landing-server || true
+        [ "$_realm_node_was_active" = "0" ] || shared_service_restart realm-node /usr/local/bin/realm-node || true
         echo -e "${RED}升级后共享服务启动失败，已回滚${PLAIN}"
         return 1
     fi
@@ -2734,7 +2816,7 @@ uninstall_proxy() {
     rm -f "$PROXY_CONFIG" "$AUTO_UPDATE_LOG"
     rm -rf "$PROXY_META"
     if [ -d "$PROXY_DIR" ]; then
-        _other_file=$(find "$PROXY_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print -quit 2>/dev/null)
+        _other_file=$(find "$PROXY_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print 2>/dev/null | head -n 1)
     fi
     if [ -z "$_other_file" ]; then
         rm -f "$SING_BOX_MANAGED_MARKER"
@@ -2753,7 +2835,7 @@ setup_autoupdate() {
     cat > "$AUTO_UPDATE_SCRIPT" <<'AUTOUPDATE_EOF'
 #!/bin/bash
 LOG_FILE=/var/log/proxy-autoupdate.log
-TMP_SCRIPT=$(mktemp /tmp/proxy-update-XXXXXX.sh) || exit 1
+TMP_SCRIPT=$(mktemp /tmp/proxy-update-XXXXXX) || exit 1
 trap 'rm -f "$TMP_SCRIPT"' EXIT INT TERM
 {
   echo "[$(date '+%F %T')] 开始检查 sing-box 更新"
@@ -2866,7 +2948,8 @@ diagnose_proxy() {
         fi
         for _probe_url in $IPV4_PROBE_URLS; do
             _probe_ip=$(curl -sS --connect-timeout 4 --max-time 8 \
-                -x "http://${PROXY_USER}:${PROXY_PASS}@${_probe_host}:${LISTEN_PORT}" \
+                -x "http://${_probe_host}:${LISTEN_PORT}" \
+                --proxy-user "${PROXY_USER}:${PROXY_PASS}" \
                 "$_probe_url" 2>/dev/null | extract_probe_ip) || true
             is_valid_ipv4 "$_probe_ip" && break
             _probe_ip=""
@@ -3022,7 +3105,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.6.3${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}HTTP/SOCKS Proxy Management Script${PLAIN} ${DIM}v2.6.4${PLAIN}"
         echo -e "  ${DIM}适合住宅 IP VPS 解锁场景${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

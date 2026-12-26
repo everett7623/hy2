@@ -380,6 +380,17 @@ get_native_egress_interface() { printf 'eth0'; }
 ensure_outbound_bind rewrite
 grep -q '"inet4_bind_address": "203.0.113.20"' "$PROXY_CONFIG"
 ( ! grep -q '"bind_interface"' "$PROXY_CONFIG" )
+
+# 白名单 IP 严格校验与密码末尾 '=' 保留回归
+validate_allow_ips '198.51.100.1,2001:db8::/32'
+! validate_allow_ips '999.999.999.999'
+! validate_allow_ips ':::'
+! validate_allow_ips '*.sh'
+PROXY_PASS='Base64Pass1='
+write_config
+PROXY_PASS=""
+read_config
+[ "$PROXY_PASS" = "Base64Pass1=" ]
 )
 
 echo 'HTTP/SOCKS proxy validation passed.'

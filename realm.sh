@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Realm TCP Relay Management Script
-# 版本：v2.6.3
+# 版本：v2.6.4
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 更新日期: 2026-12-12
+# 更新日期: 2026-12-26
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -214,7 +214,7 @@ retry_command() {
 
 install_dependencies() {
     local _cmd _ready=1
-    for _cmd in curl tar openssl; do
+    for _cmd in curl tar openssl ss; do
         command -v "$_cmd" >/dev/null 2>&1 || _ready=0
     done
     if [ "$_ready" = "1" ]; then
@@ -263,12 +263,13 @@ install_dependencies() {
 
 # 一键对接依赖 OpenSSH 的连接复用（ControlMaster）
 ensure_ssh_client() {
-    if command -v ssh >/dev/null 2>&1 && ssh -V 2>&1 | grep -qi openssh; then
+    if command -v ssh >/dev/null 2>&1 && ssh -V 2>&1 | grep -qi openssh && \
+        { [ "${RELEASE:-unknown}" != "alpine" ] || command -v ssh-keygen >/dev/null 2>&1; }; then
         return 0
     fi
     echo -e "${YELLOW}正在安装 OpenSSH 客户端...${PLAIN}"
     case "$RELEASE" in
-        alpine) retry_command apk add --no-cache openssh-client >/dev/null 2>&1 ;;
+        alpine) retry_command apk add --no-cache openssh-client openssh-keygen >/dev/null 2>&1 ;;
         centos) retry_command yum install -y openssh-clients >/dev/null 2>&1 ;;
         fedora|rocky) retry_command dnf install -y openssh-clients >/dev/null 2>&1 ;;
         arch) retry_command pacman -Sy --noconfirm openssh >/dev/null 2>&1 ;;
@@ -668,7 +669,7 @@ get_realm_latest_version() {
     echo -e "${GREEN}realm 版本: ${REALM_VERSION_TAG}${PLAIN}"
 }
 
-# 优先 musl（Alpine 兼容、glibc 可移植）；非 Alpine 先 gnu 后 musl 兜底
+# 优先 musl（静态编译，免疫老版本 GLIBC 报错且兼容 Alpine）；非 Alpine 以 gnu 兜底
 realm_asset_names() {
     local _arch="$1" _gnu="" _musl=""
     case "$_arch" in
@@ -679,12 +680,12 @@ realm_asset_names() {
     if [ "${RELEASE:-unknown}" = "alpine" ]; then
         printf '%s\n' "$_musl"
     else
-        printf '%s\n%s\n' "$_gnu" "$_musl"
+        printf '%s\n%s\n' "$_musl" "$_gnu"
     fi
 }
 
 download_realm() {
-    local _arch _ver _asset _ok=0 _tmp_dir _tmp_archive _url _bin
+    local _arch _ver _asset _ok=0 _tmp_dir _tmp_archive _url _bin="" _extract_dir
     _arch=$(detect_arch) || return 1
     case "$_arch" in
         amd64|arm64) ;;
@@ -694,6 +695,7 @@ download_realm() {
     _ver="${REALM_VERSION_TAG#v}"
     _tmp_dir=$(mktemp -d "$(disk_tmp_dir)/realm-dl-XXXXXX" 2>/dev/null) || return 1
     _tmp_archive="${_tmp_dir}/realm.tar.gz"
+    _extract_dir="${_tmp_dir}/extract"
     while IFS= read -r _asset; do
         [ -n "$_asset" ] || continue
         for _url in \
@@ -703,35 +705,29 @@ download_realm() {
         do
             echo -e "${YELLOW}正在下载 ${_asset}...${PLAIN}"
             rm -f "$_tmp_archive"
-            if download_file "$_url" "$_tmp_archive" && tar -tzf "$_tmp_archive" >/dev/null 2>&1; then
-                _ok=1
-                break 2
+            rm -rf "$_extract_dir"
+            mkdir -p "$_extract_dir"
+            if download_file "$_url" "$_tmp_archive" && \
+                tar -tzf "$_tmp_archive" >/dev/null 2>&1 && \
+                tar -xzf "$_tmp_archive" -C "$_extract_dir" 2>/dev/null; then
+                _bin=$(find "$_extract_dir" -type f -name "realm" | head -1)
+                [ -n "$_bin" ] || _bin=$(find "$_extract_dir" -type f -perm -u+x ! -name '*.tar.gz' | head -1)
+                if [ -n "$_bin" ]; then
+                    chmod +x "$_bin"
+                    if validate_elf "$_bin" && "$_bin" -v >/dev/null 2>&1; then
+                        _ok=1
+                        break 2
+                    fi
+                fi
+                _bin=""
             fi
         done
     done <<EOF
 $(realm_asset_names "$_arch")
 EOF
-    if [ "$_ok" = "0" ]; then
+    if [ "$_ok" = "0" ] || [ -z "$_bin" ]; then
         rm -rf "$_tmp_dir"
-        echo -e "${RED}realm 下载失败，请检查网络后重试${PLAIN}"
-        return 1
-    fi
-    if ! tar -xzf "$_tmp_archive" -C "$_tmp_dir" 2>/dev/null; then
-        rm -rf "$_tmp_dir"
-        echo -e "${RED}realm 解压失败${PLAIN}"
-        return 1
-    fi
-    _bin=$(find "$_tmp_dir" -type f -name "realm" | head -1)
-    [ -n "$_bin" ] || _bin=$(find "$_tmp_dir" -type f -perm -u+x ! -name '*.tar.gz' | head -1)
-    if [ -z "$_bin" ]; then
-        rm -rf "$_tmp_dir"
-        echo -e "${RED}压缩包中未找到 realm 二进制${PLAIN}"
-        return 1
-    fi
-    chmod +x "$_bin"
-    if ! validate_elf "$_bin"; then
-        rm -rf "$_tmp_dir"
-        echo -e "${RED}realm 二进制 ELF 校验失败（文件损坏或架构不匹配）${PLAIN}"
+        echo -e "${RED}realm 下载或可执行校验失败，请检查网络后重试${PLAIN}"
         return 1
     fi
     mkdir -p "$(dirname "$REALM_BIN")" || { rm -rf "$_tmp_dir"; return 1; }
@@ -1033,7 +1029,7 @@ generate_terminal_qrcode() {
 # ============================================================
 realm_remote_endpoint() {
     local _host="$1" _port="$2"
-    if is_valid_ipv6 "$_host"; then
+    if [ "$_host" = "::" ] || is_valid_ipv6 "$_host"; then
         printf '[%s]:%s' "$_host" "$_port"
     else
         printf '%s:%s' "$_host" "$_port"
@@ -1042,11 +1038,12 @@ realm_remote_endpoint() {
 
 # TOML：纯 TCP 转发，RELAY_LISTEN_PORT → LANDING_HOST:NODE_PORT
 write_realm_config() {
-    local _tmp _remote
+    local _tmp _remote _listen
     validate_port "$RELAY_LISTEN_PORT" || { echo -e "${RED}转发监听端口无效${PLAIN}"; return 1; }
     validate_port "$NODE_PORT" || { echo -e "${RED}落地节点端口无效${PLAIN}"; return 1; }
     validate_exit_host "$LANDING_HOST" || { echo -e "${RED}落地机地址无效${PLAIN}"; return 1; }
     mkdir -p "$REALM_DIR" || return 1
+    _listen=$(realm_remote_endpoint "$LISTEN_HOST" "$RELAY_LISTEN_PORT")
     _remote=$(realm_remote_endpoint "$LANDING_HOST" "$NODE_PORT")
     _tmp=$(mktemp "${REALM_DIR}/config.toml.new.XXXXXX" 2>/dev/null) || return 1
     if ! cat > "$_tmp" <<CFG
@@ -1055,7 +1052,7 @@ no_tcp = false
 use_udp = false
 
 [[endpoints]]
-listen = "${LISTEN_HOST}:${RELAY_LISTEN_PORT}"
+listen = "${_listen}"
 remote = "${_remote}"
 CFG
     then
@@ -1108,8 +1105,12 @@ CFG
 
 read_realm_meta() {
     [ -f "$REALM_META/config.env" ] || return 1
-    local _key _value
-    while IFS='=' read -r _key _value; do
+    local _line _key _value
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            *=*) _key="${_line%%=*}"; _value="${_line#*=}" ;;
+            *) continue ;;
+        esac
         case "$_key" in
             ROLE) ROLE="$_value" ;;
             NODE_PROTO) NODE_PROTO="$_value" ;;
@@ -1140,7 +1141,8 @@ read_realm_meta() {
 # ============================================================
 # 独立节点：AnyTLS 或 VLESS REALITY 入站，direct 出站直接出网（无隧道）
 write_exit_node_config() {
-    local _tmp _inbound
+    local _tmp _inbound _node_listen="::"
+    [ -d /proc/net ] && [ ! -r /proc/net/if_inet6 ] && _node_listen="0.0.0.0"
     validate_port "$NODE_PORT" || return 1
     case "${NODE_PROTO:-anytls}" in
         anytls)
@@ -1148,7 +1150,7 @@ write_exit_node_config() {
     {
       "type": "anytls",
       "tag": "realm-node-in",
-      "listen": "::",
+      "listen": "${_node_listen}",
       "listen_port": ${NODE_PORT},
       "users": [
         { "name": "default", "password": "${ANYTLS_PASSWORD}" }
@@ -1169,7 +1171,7 @@ CFG
     {
       "type": "vless",
       "tag": "realm-node-in",
-      "listen": "::",
+      "listen": "${_node_listen}",
       "listen_port": ${NODE_PORT},
       "users": [
         {
@@ -1260,8 +1262,12 @@ CFG
 
 read_exit_node_meta() {
     [ -f "$NODE_META/config.env" ] || return 1
-    local _key _value
-    while IFS='=' read -r _key _value; do
+    local _line _key _value
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            *=*) _key="${_line%%=*}"; _value="${_line#*=}" ;;
+            *) continue ;;
+        esac
         case "$_key" in
             ROLE) ROLE="$_value" ;;
             NODE_PROTO) NODE_PROTO="$_value" ;;
@@ -1813,11 +1819,15 @@ CFG
 }
 
 read_remote_params() {
-    local _file="$1/params" _key _value
+    local _file="$1/params" _line _key _value
     [ -f "$_file" ] || return 1
     NODE_PROTO=""; NODE_PORT=""; SERVER_NAME=""; HANDSHAKE_PORT="443"
     ANYTLS_PASSWORD=""; UUID=""; REALITY_PRIVATE_KEY=""; SHORT_ID=""
-    while IFS='=' read -r _key _value; do
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            *=*) _key="${_line%%=*}"; _value="${_line#*=}" ;;
+            *) continue ;;
+        esac
         case "$_key" in
             NODE_PROTO) NODE_PROTO="$_value" ;;
             NODE_PORT) NODE_PORT="$_value" ;;
@@ -1863,7 +1873,7 @@ remote_realm_action() {
     fi
     _sudo=$(remote_sudo_prefix)
     _log=$(mktemp "$(disk_tmp_dir)/realm-remote-log.XXXXXX" 2>/dev/null) || return 1
-    ssh_run "${_sudo}bash '${REMOTE_STAGE_DIR}/realm.sh' ${_action} '${REMOTE_STAGE_DIR}' </dev/null; _rc=\$?; rm -rf '${REMOTE_STAGE_DIR}'; exit \$_rc" \
+    ssh_run "${_sudo}sh '${REMOTE_STAGE_DIR}/realm.sh' ${_action} '${REMOTE_STAGE_DIR}' </dev/null; _rc=\$?; rm -rf '${REMOTE_STAGE_DIR}'; exit \$_rc" \
         </dev/null 2>&1 | tee "$_log"
     _rc=${PIPESTATUS[0]}
     REMOTE_RESULT=$(parse_remote_result < "$_log")
@@ -1897,12 +1907,16 @@ installed_exit_role() {
 }
 
 remote_exit_install() {
-    local _stage="$1"
+    local _stage="$1" _old_node_port=""
     check_root
     check_sys
     detect_init
     ROLE="exit"
     is_valid_remote_stage_dir "$_stage" || { echo -e "${RED}无效的远程参数目录${PLAIN}"; return 1; }
+    if [ -f "$NODE_META/config.env" ]; then
+        _old_node_port=$(awk -F= '$1 == "NODE_PORT" { print $2; exit }' "$NODE_META/config.env" 2>/dev/null)
+        validate_port "$_old_node_port" || _old_node_port=""
+    fi
     read_remote_params "$_stage" || { echo -e "${RED}对接参数无效，已取消${PLAIN}"; return 1; }
     echo -e "${SKYBLUE}── 落地机：开始部署 ${NODE_PROTO} 节点 ──${PLAIN}"
     install_dependencies || return 1
@@ -1913,7 +1927,7 @@ remote_exit_install() {
         return 1
     fi
     echo -e "${GREEN}✓ 落地机出口 IPv4: ${EXIT_IPV4}${PLAIN}"
-    if tcp_port_is_listening "$NODE_PORT" && [ ! -f "$NODE_CONFIG" ]; then
+    if [ "$NODE_PORT" != "$_old_node_port" ] && tcp_port_is_listening "$NODE_PORT"; then
         echo -e "${RED}落地机端口 ${NODE_PORT} 已被占用，请在线路机换一个节点端口${PLAIN}"
         return 1
     fi
@@ -1943,6 +1957,9 @@ remote_exit_install() {
         svc_logs realm-node
         return 1
     fi
+    if [ -n "$_old_node_port" ] && [ "$_old_node_port" != "$NODE_PORT" ]; then
+        close_ports "$_old_node_port" tcp
+    fi
     echo -e "${GREEN}✓ 落地节点已启动，监听 TCP ${NODE_PORT}${PLAIN}"
     echo "REALM_EXIT_RESULT=ok|${NODE_PORT}|${EXIT_IPV4}|${EXIT_HAS_IPV6}"
     return 0
@@ -1963,7 +1980,7 @@ uninstall_exit_node_files() {
     rm -rf "$NODE_META" "$NODE_CERT_DIR"
     rm -f /var/run/realm-node.pid /var/log/realm-node.log
     if [ -d "$SING_BOX_DIR" ]; then
-        _other_file=$(find "$SING_BOX_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print -quit 2>/dev/null)
+        _other_file=$(find "$SING_BOX_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print 2>/dev/null | head -n 1)
     fi
     if [ -z "$_other_file" ]; then
         rm -f "$SING_BOX_MANAGED_MARKER"
@@ -2133,6 +2150,11 @@ deploy_realm() {
     echo -e "${SKYBLUE}------------------------------------------------${PLAIN}"
 
     ROLE="relay"
+    local _old_relay_port=""
+    if [ -f "$REALM_META/config.env" ]; then
+        _old_relay_port=$(awk -F= '$1 == "RELAY_LISTEN_PORT" { print $2; exit }' "$REALM_META/config.env" 2>/dev/null)
+        validate_port "$_old_relay_port" || _old_relay_port=""
+    fi
     install_dependencies || { echo -e "${RED}依赖安装失败${PLAIN}"; return 1; }
     ensure_ssh_client || return 1
 
@@ -2156,6 +2178,11 @@ deploy_realm() {
     fi
     [ -n "$RELAY_PUBLIC_IP" ] && echo -e "  线路机公网 IPv4: ${GREEN}${RELAY_PUBLIC_IP}${PLAIN}"
     [ -n "$RELAY_PUBLIC_IPV6" ] && echo -e "  线路机公网 IPv6: ${GREEN}${RELAY_PUBLIC_IPV6}${PLAIN}"
+    if [ -n "$RELAY_PUBLIC_IPV6" ] && { [ ! -d /proc/net ] || [ -r /proc/net/if_inet6 ]; }; then
+        LISTEN_HOST="::"
+    else
+        LISTEN_HOST="0.0.0.0"
+    fi
 
     echo -e "\n${YELLOW}正在准备部署脚本...${PLAIN}"
     resolve_script_source || return 1
@@ -2204,6 +2231,9 @@ deploy_realm() {
         echo -e "${RED}✗ realm 启动失败，日志如下：${PLAIN}"
         svc_logs realm
         return 1
+    fi
+    if [ -n "$_old_relay_port" ] && [ "$_old_relay_port" != "$RELAY_LISTEN_PORT" ]; then
+        close_ports "$_old_relay_port" tcp
     fi
     write_realm_meta || echo -e "${YELLOW}! realm 元数据写入失败（不影响运行）${PLAIN}"
 
@@ -2343,15 +2373,30 @@ upgrade_realm() {
     install_dependencies || return 1
     local _was_active=0
     svc_is_active realm && _was_active=1
+    cp -p "$REALM_BIN" "${REALM_BIN}.bak" 2>/dev/null || {
+        echo -e "${RED}无法备份当前 realm 二进制，已取消升级${PLAIN}"
+        return 1
+    }
     echo -e "${YELLOW}正在升级 realm 二进制...${PLAIN}"
     if ! download_realm; then
-        echo -e "${RED}升级失败${PLAIN}"
+        mv -f "${REALM_BIN}.bak" "$REALM_BIN" 2>/dev/null || true
+        echo -e "${RED}升级失败，已保留原版本${PLAIN}"
         return 1
     fi
     if [ "$_was_active" = "1" ]; then
-        svc_restart realm
-        wait_for_service realm 6 && echo -e "${GREEN}✓ realm 已升级并重启${PLAIN}" || echo -e "${RED}✗ 升级后 realm 未能启动，请查看日志${PLAIN}"
+        svc_restart realm || true
+        if wait_for_service realm 6; then
+            rm -f "${REALM_BIN}.bak"
+            echo -e "${GREEN}✓ realm 已升级并重启${PLAIN}"
+        else
+            echo -e "${RED}✗ 升级后 realm 未能启动，正在回滚...${PLAIN}"
+            mv -f "${REALM_BIN}.bak" "$REALM_BIN" 2>/dev/null || true
+            svc_restart realm || true
+            svc_logs realm
+            return 1
+        fi
     else
+        rm -f "${REALM_BIN}.bak"
         echo -e "${GREEN}✓ realm 二进制已升级${PLAIN}"
     fi
 }
@@ -2415,7 +2460,7 @@ main_menu() {
             _status="${RED}未安装${PLAIN}"
         fi
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Realm TCP Relay Management Script${PLAIN} ${DIM}v2.6.3${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Realm TCP Relay Management Script${PLAIN} ${DIM}v2.6.4${PLAIN}"
         echo -e "  ${DIM}线路机 realm TCP 转发 + 落地机 AnyTLS / VLESS 节点${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

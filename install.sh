@@ -2,10 +2,10 @@
 #====================================================================================
 # 项目：Proxy Suite — 多协议一键管理入口
 # 脚本：VLESS · AnyTLS · Hysteria2 · Shadowsocks · HTTP/SOCKS · 家宽中转 · Realm TCP · EUserv IPv6 HY2
-# 版本：v2.6.3
+# 版本：v2.6.4
 # GitHub  : https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 更新日期: 2026-12-12
+# 更新日期: 2026-12-26
 #====================================================================================
 
 # ============================================================
@@ -674,7 +674,7 @@ show_header() {
     local _title _state=""
     clear_screen
     print_big_title
-    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.3${PLAIN}"
+    _title="  ${WHITE}${BOLD}PROXY SUITE${PLAIN} ${DIM}${GLYPH_MID}${PLAIN} ${YELLOW}${BOLD}v2.6.4${PLAIN}"
     # 计数来自上一次 get_status（主菜单每次刷新都会调用）；还没统计过时不显示。
     if [ -n "${UI_RUNNING:-}" ]; then
         _state="${GREEN}${GLYPH_DOT} 运行 ${UI_RUNNING}${PLAIN}"
@@ -1247,17 +1247,22 @@ backup_config() {
     [ -d /etc/hysteria ] && _items="${_items} etc/hysteria"
     [ -d /etc/proxy-suite ] && _items="${_items} etc/proxy-suite"
     [ -d /etc/shadowsocks-rust ] && _items="${_items} etc/shadowsocks-rust"
+    [ -d /etc/realm ] && _items="${_items} etc/realm"
     [ -f /etc/shadowsocks.json ] && _items="${_items} etc/shadowsocks.json"
     [ -f /etc/systemd/system/vless-server.service ] && _items="${_items} etc/systemd/system/vless-server.service"
     [ -f /etc/systemd/system/anytls-server.service ] && _items="${_items} etc/systemd/system/anytls-server.service"
     [ -f /etc/systemd/system/proxy-server.service ] && _items="${_items} etc/systemd/system/proxy-server.service"
     [ -f /etc/systemd/system/landing-server.service ] && _items="${_items} etc/systemd/system/landing-server.service"
+    [ -f /etc/systemd/system/realm.service ] && _items="${_items} etc/systemd/system/realm.service"
+    [ -f /etc/systemd/system/realm-node.service ] && _items="${_items} etc/systemd/system/realm-node.service"
     [ -f /etc/systemd/system/hysteria-server.service ] && _items="${_items} etc/systemd/system/hysteria-server.service"
     [ -f /etc/systemd/system/shadowsocks-server.service ] && _items="${_items} etc/systemd/system/shadowsocks-server.service"
     [ -f /etc/init.d/vless-server ] && _items="${_items} etc/init.d/vless-server"
     [ -f /etc/init.d/anytls-server ] && _items="${_items} etc/init.d/anytls-server"
     [ -f /etc/init.d/proxy-server ] && _items="${_items} etc/init.d/proxy-server"
     [ -f /etc/init.d/landing-server ] && _items="${_items} etc/init.d/landing-server"
+    [ -f /etc/init.d/realm ] && _items="${_items} etc/init.d/realm"
+    [ -f /etc/init.d/realm-node ] && _items="${_items} etc/init.d/realm-node"
     [ -f /etc/init.d/hysteria-server ] && _items="${_items} etc/init.d/hysteria-server"
     [ -f /etc/init.d/shadowsocks-server ] && _items="${_items} etc/init.d/shadowsocks-server"
     [ -f /etc/sysctl.conf ] && _items="${_items} etc/sysctl.conf"
@@ -1274,7 +1279,7 @@ backup_config() {
         return 1
     }
     LAST_BACKUP_FILE="$_file"
-    printf '%s\n' "script_version=v2.6.3" > "${BACKUP_DIR}/latest-version.txt"
+    printf '%s\n' "script_version=v2.6.4" > "${BACKUP_DIR}/latest-version.txt"
     echo -e "${GREEN}[OK] VPS 配置备份完成: ${_file}${PLAIN}"
 }
 
@@ -1332,6 +1337,8 @@ restart_restored_services() {
         "anytls-server /var/run/anytls-server.pid" \
         "proxy-server /var/run/proxy-server.pid" \
         "landing-server /var/run/landing-server.pid" \
+        "realm /var/run/realm.pid" \
+        "realm-node /var/run/realm-node.pid" \
         "hysteria-server /var/run/hysteria.pid" \
         "shadowsocks-server /var/run/ssserver.pid"
     do
@@ -1357,12 +1364,23 @@ restore_config() {
 
     validate_backup_archive "$_file" || return 1
 
-    # 与项目其他改动路径一致：备份失败必须中止，不能带着无法回退的状态继续。
-    echo -e "${YELLOW}[WARN] 恢复前将自动备份当前配置${PLAIN}"
+    # 若本机已有配置则先自动备份以支持失败回滚；全新无配置主机允许直接恢复。
+    local _has_existing=0 _p
+    for _p in /etc/sing-box /etc/hysteria /etc/proxy-suite /etc/shadowsocks-rust /etc/realm /etc/shadowsocks.json; do
+        if [ -e "$_p" ]; then
+            _has_existing=1
+            break
+        fi
+    done
     LAST_BACKUP_FILE=""
-    if ! backup_config; then
-        echo -e "${RED}[ERROR] 无法备份当前配置，已取消恢复（未做任何改动）${PLAIN}"
-        return 1
+    if [ "$_has_existing" = "1" ]; then
+        echo -e "${YELLOW}[WARN] 恢复前将自动备份当前配置${PLAIN}"
+        if ! backup_config; then
+            echo -e "${RED}[ERROR] 无法备份当前配置，已取消恢复（未做任何改动）${PLAIN}"
+            return 1
+        fi
+    else
+        echo -e "${DIM}[INFO] 当前主机尚无已有协议配置，将直接恢复归档${PLAIN}"
     fi
     local _safety="$LAST_BACKUP_FILE"
 
@@ -2006,7 +2024,8 @@ manage_domain_list() {
                 mkdir -p "$BLOCK_POLICY_DIR"
                 _tmp_f=$(mktemp "${_file}.new.XXXXXX" 2>/dev/null) || continue
                 [ -f "$_file" ] && cp -f "$_file" "$_tmp_f"
-                for _tok in $(printf '%s' "$_raw_in" | tr ',;' '  '); do
+                while IFS= read -r _tok; do
+                    [ -n "$_tok" ] || continue
                     _norm=$(normalize_block_domain "$_tok" 2>/dev/null || true)
                     if [ -z "$_norm" ]; then
                         echo -e "  ${YELLOW}跳过无效域名: ${_tok}${PLAIN}"
@@ -2018,7 +2037,9 @@ manage_domain_list() {
                     fi
                     printf '%s\n' "$_norm" >> "$_tmp_f"
                     _added=$((_added + 1))
-                done
+                done <<EOF
+$(printf '%s\n' "$_raw_in" | tr ',; \t' '\n')
+EOF
                 if [ "$_added" -gt 0 ]; then
                     chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$_file"
                     echo -e "  ${GREEN}已新增 ${_added} 条域名，正在立即同步到已安装协议...${PLAIN}"
@@ -2044,7 +2065,23 @@ manage_domain_list() {
                     echo -e "  ${RED}未匹配到有效编号或域名${PLAIN}"; sleep 1; continue
                 fi
                 _tmp_f=$(mktemp "${_file}.new.XXXXXX" 2>/dev/null) || continue
-                grep -vxF "$_del_target" "$_file" > "$_tmp_f" 2>/dev/null || true
+                local _removed=0 _orig_line _norm_line
+                if [ -f "$_file" ]; then
+                    while IFS= read -r _orig_line || [ -n "$_orig_line" ]; do
+                        _norm_line=$(normalize_block_domain "$_orig_line" 2>/dev/null || true)
+                        if [ -n "$_norm_line" ] && [ "$_norm_line" = "$_del_target" ]; then
+                            _removed=1
+                            continue
+                        fi
+                        printf '%s\n' "$_orig_line" >> "$_tmp_f"
+                    done < "$_file"
+                fi
+                if [ "$_removed" -eq 0 ]; then
+                    rm -f "$_tmp_f"
+                    echo -e "  ${YELLOW}列表中未找到: ${_del_target}${PLAIN}"
+                    sleep 1
+                    continue
+                fi
                 chmod 600 "$_tmp_f" && mv -f "$_tmp_f" "$_file"
                 echo -e "  ${GREEN}已移除: ${_del_target}，正在立即同步到已安装协议...${PLAIN}"
                 read_block_policy
@@ -2187,7 +2224,8 @@ block_policy_menu() {
                     echo -e "  ${GREEN}[OK] 本地规则库已更新${PLAIN}"
                     apply_block_to_all_protocols
                 else
-                    echo -e "  ${RED}部分规则库更新失败（已保留原有可用规则）${PLAIN}"
+                    echo -e "  ${YELLOW}[WARN] 部分规则库更新失败（失败项已保留旧版），正在同步已更新的规则...${PLAIN}"
+                    apply_block_to_all_protocols
                 fi
                 pause_return
                 ;;

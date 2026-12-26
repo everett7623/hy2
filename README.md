@@ -17,7 +17,7 @@
 
 </div>
 
-> 当前版本：v2.6.3（2026-12-14） · 本次更新：服务端拦截中心新增**自定义域名白名单（优先放行）**（`[6]`），在开启屏蔽中国大陆/广告/黑名单时可放行指定域名走出口；同时修复自定义域名黑/白名单增删后需返回上级才热同步生效的延迟问题，改为添加/删除/清空后立即同步到全部已装协议。
+> 当前版本：v2.6.4（2026-12-26） · 本次更新：全脚本深度排障与稳定性加固——修复 Hysteria 2 与 Shadowsocks 运行中升级误判失败回滚、修复 EUserv 缺失 `valid_port` 与 OpenSSL SAN 版本判断、修复 Shadowsocks 修改配置降级 IPv6 及 Quantumult X IPv6 括号缺失、修复 Alpine BusyBox `find -quit` 误删共享 `sing-box` 与 `mktemp` 后缀报错、补齐 `realm-node` 共享核心联动重启及 Realm IPv6/musl/回滚修复、加固 HTTP/SOCKS 防火墙白名单 `iptables DROP` 与清理回收、并修复 `landing.sh` TCP 隧道两阶段回滚证书/端口泄漏与 `install.sh` 洁净主机恢复和域名通配符展开等 30 余项问题。
 
 ![Proxy Suite 架构与安全边界](docs/assets/diagrams/multi-protocol-architecture.svg)
 

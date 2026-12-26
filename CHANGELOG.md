@@ -4,6 +4,25 @@
 
 ---
 
+## v2.6.4 (2026-12-26)
+
+- **修复 Hysteria 2 与 Shadowsocks 核心升级必回滚与多处配置 Bug（`hy2.sh` / `ss.sh` / `euservhy2.sh`）**：
+  - `hy2.sh` 与 `ss.sh` 升级函数补齐 `read_config_vars`，修复升级运行中服务时 `LISTEN_PORT` 为空导致健康检查必败并误回滚且返回退出码 `0` 的严重缺陷。
+  - `hy2.sh` 修复端口跳跃模式下 `read_config_vars` 误取结束端口导致改密/改带宽回滚、修复重装关闭端口跳跃后残留旧 `port_hop`、修复改密时 `awk sub()` 展开 `&` 字符破坏 YAML、修复读取密码误删合法单引号 `'`、并补齐开启拦截后再装 HY2 时自动补下载 `.dat` 规则库。
+  - `ss.sh` 修复 `read_config_vars` 未恢复 `HAS_IPV6=1` 与 `LISTEN_PORT` 兜底导致修改配置将 `"::"` 误降级为 `"0.0.0.0"` 断开 IPv6、修复 Quantumult X 导出 IPv6 缺少方括号 `[...]`、修复 `test_connection` 在双 IP / 纯 IPv6 模式误测 `127.0.0.1`、修复 Alpine BusyBox `mktemp` `.tar.xz` 后缀失败。
+  - `euservhy2.sh` 补齐缺失的 `valid_port()`（此前导致每次安装与改配置中断）、修复 OpenSSL 1.1.1+/3.x 版本号正则误判导致 SAN 始终未启用、修复 URI 密码未编码、修复升级中断时 `enable_nat64_dns` 覆盖升级恢复 trap。
+- **修复 Alpine（BusyBox）与 sing-box 共享核心多项高危缺陷（`anytls.sh` / `vless.sh` / `proxy.sh` / `landing.sh` / `realm.sh`）**：
+  - 全系列卸载逻辑将 GNU 专属 `find -print -quit` 改为 `-print | head -n 1`，彻底消除 Alpine 卸载单个 sing-box 协议时误删共享 `/usr/local/bin/sing-box` 的风险；自动更新脚本移除 `mktemp` 模板尾部 `.sh` 后缀以兼容 BusyBox `mktemp`。
+  - 共享核心升级（`anytls.sh` / `vless.sh` / `proxy.sh` / `landing.sh`）将 `realm-node` 纳入跨服务重启、健康检查与失败回滚。
+  - 统一将 `anytls.sh` / `vless.sh` / `proxy.sh` / `realm.sh` / `euservhy2.sh` 的元数据读取从 `IFS='=' read` 改为安全拆行，避免密码/密钥末尾单个 `=` 被 Bash 静默截断；同步修复 5 个单机协议在双 IP 模式下节点名称国旗误取入口 IP 国家的问题。
+  - `anytls.sh` 修复 ACME 切回自签/已有证书且监听 443/80 时误关节点端口、移除 `show_config` 过时的 `TLS 指纹: chrome` 提示、修复 `change_config` 提前返回残留 `.bak`；`anytls.sh` / `vless.sh` 修复非 NAT 机修改监听端口后 `EXT_PORT` 停留在旧端口；`vless.sh` 修复双 IP 模式每次升级触发无谓迁移、并在 `change_config` 补齐 Cloudflare SNI 拦截；三协议 `apply_block_policy` 回滚同步恢复 `config.env`。
+  - `proxy.sh` 加固来源 IP 白名单：使用 `is_valid_ipv4`/`is_valid_ipv6` 严格校验并防通配符展开、`iptables` 白名单补齐默认 `DROP` 规则与持久化、记录白名单防火墙标记供卸载/换端口彻底清理、修复双 IP 模式 `check_egress_ip` 误报红字、修复 `diagnose_proxy` 密码含 `%` 时认证失败。
+- **修复家宽中转、Realm TCP 与统一入口问题（`landing.sh` / `realm.sh` / `install.sh`）**：
+  - `landing.sh` 与 `realm.sh` 远程 SSH 执行改用 `sh` 触发 Alpine Bash 自举；`landing.sh` 修复 TCP 隧道两阶段回滚丢失 `landing-tunnel-cert` 与泄漏防火墙规则、补齐 `dualip` 角色防误覆写/误删与切换角色清理旧端口、适配 `ipv6.disable=1` 内核并修正 TCP 隧道摘要文案。
+  - `realm.sh` 修复 IPv6 / 双栈线路机仍监听 `0.0.0.0` 与 TOML 缺 `[::]` 方括号、默认优先下载 `musl` 并加 `-v` 可执行校验防老 glibc 崩溃、补齐 `upgrade_realm` 二进制备份回滚、端口冲突检测与旧端口清理、及 `iproute2`/`openssh-keygen` 依赖检查。
+  - `install.sh` 允许在全新无配置主机直接恢复归档、将 `/etc/realm` 与 `realm`/`realm-node` 服务纳入备份恢复、修复域名黑/白名单输入 `*.domain` 触发通配符展开与大小写/注释行无法删除的问题、并在规则库部分更新失败时仍热同步已成功更新的规则。
+- 补充跨协议静态与行为回归测试，统一版本号升级到 v2.6.4。
+
 ## v2.6.3 (2026-12-14)
 
 - **新增自定义域名白名单（优先于屏蔽规则放行）**：

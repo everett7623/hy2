@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Hysteria2 Management Script
-# 版本：v2.6.3
+# 版本：v2.6.4
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 更新日期: 2026-12-12
+# 更新日期: 2026-12-26
 #
 # 支持系统:
 #   Debian 10/11/12+
@@ -1130,6 +1130,7 @@ configure_std_port() {
             EXT_PORT="$LISTEN_PORT"
         fi
     else
+        PORT_HOP=""
         read -r -p "请输入监听端口 [随机默认 ${_default_port}]: " LISTEN_PORT
         [[ -z "$LISTEN_PORT" ]] && LISTEN_PORT="$_default_port"
         valid_port "$LISTEN_PORT" || { echo -e "${RED}端口必须为 1-65535 的整数${PLAIN}"; return 1; }
@@ -1419,9 +1420,51 @@ EOF
     HY2_ACL_BLOCK="${_hdr}  inline:${_nl}${_rules%$_nl}"
 }
 
+ensure_hy2_block_rules() {
+    read_block_policy
+    local _need_geosite=0 _need_geoip=0 _u _tmp _sz
+    [ "$BLOCK_CN" = "1" ] && { _need_geosite=1; _need_geoip=1; }
+    [ "$BLOCK_ADS" = "1" ] && _need_geosite=1
+    [ "$_need_geosite" = "1" ] || [ "$_need_geoip" = "1" ] || return 0
+    mkdir -p "$HY2_RULES_DIR" 2>/dev/null || return 0
+    if [ "$_need_geosite" = "1" ] && [ ! -s "${HY2_RULES_DIR}/geosite.dat" ]; then
+        echo -e "${YELLOW}检测到服务端拦截已开启，正在补齐 Hysteria2 规则 geosite.dat...${PLAIN}"
+        for _u in \
+            "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" \
+            "https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat" \
+            "https://gh-proxy.com/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"; do
+            _tmp=$(mktemp "${HY2_RULES_DIR}/geosite.dat.new.XXXXXX" 2>/dev/null) || break
+            if curl -fsSL --connect-timeout 15 --max-time 60 "$_u" -o "$_tmp" 2>/dev/null; then
+                _sz=$(wc -c < "$_tmp" 2>/dev/null | tr -d ' ')
+                if [ "${_sz:-0}" -ge 100000 ]; then
+                    chmod 644 "$_tmp" && mv -f "$_tmp" "${HY2_RULES_DIR}/geosite.dat" && break
+                fi
+            fi
+            rm -f "$_tmp"
+        done
+    fi
+    if [ "$_need_geoip" = "1" ] && [ ! -s "${HY2_RULES_DIR}/geoip.dat" ]; then
+        echo -e "${YELLOW}检测到服务端拦截已开启，正在补齐 Hysteria2 规则 geoip.dat...${PLAIN}"
+        for _u in \
+            "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" \
+            "https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geoip.dat" \
+            "https://gh-proxy.com/https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"; do
+            _tmp=$(mktemp "${HY2_RULES_DIR}/geoip.dat.new.XXXXXX" 2>/dev/null) || break
+            if curl -fsSL --connect-timeout 15 --max-time 60 "$_u" -o "$_tmp" 2>/dev/null; then
+                _sz=$(wc -c < "$_tmp" 2>/dev/null | tr -d ' ')
+                if [ "${_sz:-0}" -ge 100000 ]; then
+                    chmod 644 "$_tmp" && mv -f "$_tmp" "${HY2_RULES_DIR}/geoip.dat" && break
+                fi
+            fi
+            rm -f "$_tmp"
+        done
+    fi
+}
+
 apply_block_policy() {
     [ -f "$HY_CONFIG" ] && [ -d "$HY_META" ] || return 0
     read_config_vars || return 1
+    ensure_hy2_block_rules
     local _listen_addr _bak="${HY_CONFIG}.block.bak" _was_active=0 _url_host=""
     _listen_addr=$(grep "^listen:" "$HY_CONFIG" | head -1 | sed 's/^listen:[[:space:]]*//')
     [ -n "$_listen_addr" ] || _listen_addr=":${LISTEN_PORT}"
@@ -1514,7 +1557,7 @@ EOF
 
 install_hy2() {
     install_dependencies || return
-    INGRESS_IP=""; EGRESS_IP=""
+    INGRESS_IP=""; EGRESS_IP=""; PORT_HOP=""
     detect_network
     prompt_dualip_split || return
     echo ""
@@ -1634,6 +1677,7 @@ install_hy2() {
         fi
     fi
 
+    ensure_hy2_block_rules
     write_hy2_config "$LISTEN_ADDR" || {
         echo -e "${RED}配置文件写入失败${PLAIN}"
         restore_current_install
@@ -1644,10 +1688,18 @@ install_hy2() {
     echo "$NAT_MODE"    > "$HY_META/nat_mode"
     echo "$EXT_PORT"    > "$HY_META/ext_port"
     echo "$LISTEN_PORT" > "$HY_META/listen_port"
-    [ -n "$PORT_HOP"   ] && echo "$PORT_HOP"   > "$HY_META/port_hop"
+    if [ -n "$PORT_HOP" ]; then
+        echo "$PORT_HOP" > "$HY_META/port_hop"
+    else
+        rm -f "$HY_META/port_hop"
+    fi
     echo "$BW_UP"       > "$HY_META/bw_up"
     echo "$BW_DOWN"     > "$HY_META/bw_down"
-    [ -n "$PUBLIC_IP"   ] && echo "$PUBLIC_IP"   > "$HY_META/public_ip"
+    if [ -n "$PUBLIC_IP" ]; then
+        echo "$PUBLIC_IP" > "$HY_META/public_ip"
+    else
+        rm -f "$HY_META/public_ip"
+    fi
     if [ -n "$PUBLIC_IPV6" ]; then
         echo "$PUBLIC_IPV6" > "$HY_META/public_ipv6"
     else
@@ -1758,13 +1810,14 @@ _upgrade_hy2_locked() {
 
     echo -e "${YELLOW}开始升级: ${_cur_ver:-未知} → ${LAST_VERSION}${PLAIN}"
 
-    local _was_active=0
+    local _was_active=0 _upgrade_rc=0
+    read_config_vars >/dev/null 2>&1 || true
     service_is_active && _was_active=1 || true
 
     # 备份旧二进制，下载/启动失败时回滚
     cp "$HY_BIN" "${HY_BIN}.bak" 2>/dev/null || {
         echo -e "${RED}无法备份当前二进制，取消升级${PLAIN}"
-        return
+        return 1
     }
 
     if download_hy2; then
@@ -1778,17 +1831,20 @@ _upgrade_hy2_locked() {
         else
             echo -e "${RED}✗ 升级后服务启动失败，回滚中...${PLAIN}"
             mv "${HY_BIN}.bak" "$HY_BIN"
-            [ "$_was_active" = "0" ] || service_restart
+            [ "$_was_active" = "0" ] || service_restart || true
             echo -e "${YELLOW}已回滚至旧版本 ${_cur_ver}${PLAIN}"
             service_logs
+            _upgrade_rc=1
         fi
     else
         echo -e "${RED}✗ 下载失败，回滚中...${PLAIN}"
         mv "${HY_BIN}.bak" "$HY_BIN"
-        [ "$_was_active" = "0" ] || service_restart
+        [ "$_was_active" = "0" ] || service_restart || true
         echo -e "${YELLOW}已回滚至旧版本 ${_cur_ver}${PLAIN}"
+        _upgrade_rc=1
     fi
     sleep 2
+    return "$_upgrade_rc"
 }
 
 # ============================================================
@@ -1798,23 +1854,43 @@ _upgrade_hy2_locked() {
 read_config_vars() {
     [ ! -f "$HY_CONFIG" ] && return 1
 
-    LISTEN_PORT=$(grep "^listen:" "$HY_CONFIG" | head -1 | grep -oE '[0-9]+$')
-    PASSWORD=$(grep "password:" "$HY_CONFIG" | grep -v "^#" | head -1 \
-        | sed 's/.*password:[[:space:]]*//' | tr -d '"' | tr -d "'")
+    LISTEN_PORT=""
+    if [ -d "$HY_META" ] && [ -f "$HY_META/listen_port" ]; then
+        LISTEN_PORT=$(cat "$HY_META/listen_port" 2>/dev/null)
+    fi
+    if ! valid_port "${LISTEN_PORT:-}"; then
+        # 端口跳跃配置格式为 listen: :20000-50000 或 listen: 1.2.3.4:20000-50000，取起始端口
+        LISTEN_PORT=$(grep "^listen:" "$HY_CONFIG" | head -1 | sed 's/^listen:[[:space:]]*//; s/^.*://; s/-.*$//; s/[^0-9].*$//')
+    fi
+    PASSWORD=$(awk '
+        /^[[:space:]]*#/ { next }
+        /password:[[:space:]]*/ {
+            sub(/^.*password:[[:space:]]*/, "")
+            sub(/[[:space:]]*$/, "")
+            if (length($0) >= 2 && substr($0, 1, 1) == "\"" && substr($0, length($0), 1) == "\"") {
+                print substr($0, 2, length($0) - 2)
+            } else if (length($0) >= 2 && substr($0, 1, 1) == "\047" && substr($0, length($0), 1) == "\047") {
+                print substr($0, 2, length($0) - 2)
+            } else {
+                print $0
+            }
+            exit
+        }
+    ' "$HY_CONFIG")
     SNI="amd.com"
 
     INGRESS_IP=""
     EGRESS_IP=""
     if [ -d "$HY_META" ]; then
-        NAT_MODE=$(cat "$HY_META/nat_mode"       2>/dev/null); NAT_MODE=${NAT_MODE:-0}
-        EXT_PORT=$(cat "$HY_META/ext_port"       2>/dev/null)
-        PUBLIC_IP=$(cat "$HY_META/public_ip"     2>/dev/null)
-        PUBLIC_IPV6=$(cat "$HY_META/public_ipv6" 2>/dev/null)
+        NAT_MODE=$(cat "$HY_META/nat_mode"       2>/dev/null || true); NAT_MODE=${NAT_MODE:-0}
+        EXT_PORT=$(cat "$HY_META/ext_port"       2>/dev/null || true)
+        PUBLIC_IP=$(cat "$HY_META/public_ip"     2>/dev/null || true)
+        PUBLIC_IPV6=$(cat "$HY_META/public_ipv6" 2>/dev/null || true)
         INGRESS_IP=$(cat "$HY_META/ingress_ip"   2>/dev/null || true)
         EGRESS_IP=$(cat "$HY_META/egress_ip"     2>/dev/null || true)
-        BW_UP=$(cat "$HY_META/bw_up"             2>/dev/null); BW_UP=${BW_UP:-50}
-        BW_DOWN=$(cat "$HY_META/bw_down"         2>/dev/null); BW_DOWN=${BW_DOWN:-100}
-        PORT_HOP=$(cat "$HY_META/port_hop"       2>/dev/null)
+        BW_UP=$(cat "$HY_META/bw_up"             2>/dev/null || true); BW_UP=${BW_UP:-50}
+        BW_DOWN=$(cat "$HY_META/bw_down"         2>/dev/null || true); BW_DOWN=${BW_DOWN:-100}
+        PORT_HOP=$(cat "$HY_META/port_hop"       2>/dev/null || true)
     fi
 
     [[ -z "$EXT_PORT" ]] && EXT_PORT="$LISTEN_PORT"
@@ -2035,7 +2111,7 @@ show_node() {
         v6|IPv6|ipv6) _ip_type="IPv6" ;;
         *)            _ip_type="IPv4" ;;
     esac
-    _country=$(get_country_code "$PUBLIC_IP" "$PUBLIC_IPV6")
+    _country=$(get_country_code "${EGRESS_IP:-$PUBLIC_IP}" "$PUBLIC_IPV6")
     _server_name=$(generate_server_name)
     _node=$(generate_node_name "$_country" "$_server_name" "Hysteria2" "$_ip_type")
     _uri=$(export_uri_hy2 "$_ip" "$_port" "$_node")
@@ -2201,7 +2277,11 @@ change_password() {
     awk -v pw="$NEW_PASS" '
         /^auth:/ { in_auth=1; print; next }
         in_auth && /^[^[:space:]]/ { in_auth=0 }
-        in_auth && /^[[:space:]]+password:/ { sub(/password:.*/, "password: \"" pw "\""); }
+        in_auth && /^[[:space:]]+password:/ {
+            match($0, /^[[:space:]]+/)
+            print substr($0, 1, RLENGTH) "password: \"" pw "\""
+            next
+        }
         { print }
     ' "$HY_CONFIG" > "$_tmp_cfg" && chmod 600 "$_tmp_cfg" && mv -f "$_tmp_cfg" "$HY_CONFIG" || {
         rm -f "$_tmp_cfg" "$_bak_cfg"; echo -e "${RED}配置写入失败${PLAIN}"; sleep 2; return
@@ -2781,7 +2861,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}    Hysteria2 Management Script v2.6.3${PLAIN}"
+        echo -e "${GREEN}    Hysteria2 Management Script v2.6.4${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"

@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Landing Relay Management Script（线路机 + 落地机 / 家宽机）
-# 版本：v2.6.3
+# 版本：v2.6.4
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 更新日期: 2026-12-12
+# 更新日期: 2026-12-26
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: KVM / 独立服务器 / OpenVZ / LXC（用户态 WireGuard，不依赖内核模块）
@@ -2229,7 +2229,8 @@ CFG
 # 落地机：隧道入站只接受线路机；DNS 交给本机系统解析器，
 # 私网与本机回环目标一律拒绝，避免线路机经隧道访问家宽内网或落地机本地服务。
 write_exit_config() {
-    local _tmp
+    local _tmp _exit_listen="::"
+    [ -d /proc/net ] && [ ! -r /proc/net/if_inet6 ] && _exit_listen="0.0.0.0"
     mkdir -p "$LANDING_DIR" || return 1
     _tmp=$(mktemp "${LANDING_DIR}/landing.json.new.XXXXXX" 2>/dev/null) || return 1
     if [ "${TUNNEL_TYPE:-wireguard}" = "tcp" ]; then
@@ -2245,7 +2246,7 @@ write_exit_config() {
     {
       "type": "anytls",
       "tag": "tunnel-in",
-      "listen": "::",
+      "listen": "${_exit_listen}",
       "listen_port": ${WG_PORT},
       "users": [
         { "name": "tunnel", "password": "${TUNNEL_PASSWORD}" }
@@ -2832,26 +2833,34 @@ restore_current_install() {
 }
 
 close_replaced_install_port() {
-    local _old_port="" _old_role="" _old_mode="" _old_wg="" _old_type="wireguard"
+    local _old_port="" _old_role="" _old_mode="" _old_wg="" _old_type="wireguard" _old_proto="tcp"
     [ -f "$INSTALL_BACKUP_DIR/meta/config.env" ] || return 0
     _old_role=$(awk -F= '$1 == "ROLE" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env")
-    [ "$_old_role" = "$ROLE" ] || return 0
-    if [ "$ROLE" = "relay" ]; then
+    if [ "$_old_role" = "relay" ]; then
         _old_mode=$(awk -F= '$1 == "WG_MODE" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env")
         _old_wg=$(awk -F= '$1 == "WG_PORT" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env")
         _old_type=$(awk -F= '$1 == "TUNNEL_TYPE" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env")
         case "$_old_type" in tcp) ;; *) _old_type="wireguard" ;; esac
         if [ "$_old_type" = "wireguard" ] && [ "$_old_mode" = "reverse" ] && validate_port "$_old_wg" && \
-            { [ "${TUNNEL_TYPE:-wireguard}" != "wireguard" ] || [ "${WG_MODE:-forward}" != "reverse" ] || [ "$_old_wg" != "$WG_PORT" ]; }; then
+            { [ "$ROLE" != "relay" ] || [ "${TUNNEL_TYPE:-wireguard}" != "wireguard" ] || [ "${WG_MODE:-forward}" != "reverse" ] || [ "$_old_wg" != "$WG_PORT" ]; }; then
             close_ports "$_old_wg" udp
         fi
     fi
-    case "$ROLE" in
-        exit) _old_port=$(awk -F= '$1 == "WG_PORT" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env") ;;
-        *) _old_port=$(awk -F= '$1 == "LISTEN_PORT" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env") ;;
+    case "$_old_role" in
+        exit)
+            _old_port=$(awk -F= '$1 == "WG_PORT" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env")
+            _old_type=$(awk -F= '$1 == "TUNNEL_TYPE" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env")
+            [ "$_old_type" = "tcp" ] && _old_proto="tcp" || _old_proto="udp"
+            ;;
+        *)
+            _old_port=$(awk -F= '$1 == "LISTEN_PORT" { print $2; exit }' "$INSTALL_BACKUP_DIR/meta/config.env")
+            _old_proto="tcp"
+            ;;
     esac
     validate_port "$_old_port" || return 0
-    [ "$_old_port" = "$(role_port)" ] || close_ports "$_old_port" "$(role_proto)"
+    if [ "$_old_port" != "$(role_port)" ] || [ "$_old_proto" != "$(role_proto)" ]; then
+        close_ports "$_old_port" "$_old_proto"
+    fi
 }
 
 # ============================================================
@@ -3509,7 +3518,7 @@ remote_landing_action() {
     fi
     _sudo=$(remote_sudo_prefix)
     _log=$(mktemp "$(disk_tmp_dir)/landing-remote-log.XXXXXX" 2>/dev/null) || return 1
-    ssh_run "${_sudo}bash '${REMOTE_STAGE_DIR}/landing.sh' ${_action} '${REMOTE_STAGE_DIR}' </dev/null; _rc=\$?; rm -rf '${REMOTE_STAGE_DIR}'; exit \$_rc" \
+    ssh_run "${_sudo}sh '${REMOTE_STAGE_DIR}/landing.sh' ${_action} '${REMOTE_STAGE_DIR}' </dev/null; _rc=\$?; rm -rf '${REMOTE_STAGE_DIR}'; exit \$_rc" \
         </dev/null 2>&1 | tee "$_log"
     _rc=${PIPESTATUS[0]}
     REMOTE_RESULT=$(parse_remote_result < "$_log")
@@ -3630,6 +3639,12 @@ stage_pending_rollback() {
         rm -rf "$LANDING_PENDING_DIR"
         return 1
     }
+    if [ -d "$LANDING_TUNNEL_CERT_DIR" ]; then
+        cp -a "$LANDING_TUNNEL_CERT_DIR" "$LANDING_PENDING_DIR/tunnel-cert" || {
+            rm -rf "$LANDING_PENDING_DIR"
+            return 1
+        }
+    fi
     service_is_active && : > "$LANDING_PENDING_DIR/was-active" || true
     return 0
 }
@@ -3656,10 +3671,12 @@ remote_exit_install() {
     else
         echo -e "${SKYBLUE}── 落地机：开始部署 WireGuard 落地端 ──${PLAIN}"
     fi
-    if [ "$(installed_role 2>/dev/null)" = "relay" ]; then
-        echo -e "${RED}该机器已部署为线路机（中转端），不能同时作为落地机${PLAIN}"
-        return 1
-    fi
+    case "$(installed_role 2>/dev/null)" in
+        relay|dualip)
+            echo -e "${RED}该机器已部署为线路机 / 单机双 IP 节点，不能同时作为落地机${PLAIN}"
+            return 1
+            ;;
+    esac
     install_dependencies || return 1
     echo -e "${YELLOW}正在检测落地机出口...${PLAIN}"
     detect_exit_egress
@@ -3791,13 +3808,37 @@ remote_exit_abort() {
     check_sys
     detect_init
     if [ -d "$LANDING_PENDING_DIR" ] && [ -f "$LANDING_PENDING_DIR/config" ] && [ -d "$LANDING_PENDING_DIR/meta" ]; then
+        local _new_mode="" _new_port="" _new_type="wireguard" _new_proto="udp"
+        local _old_mode="" _old_port="" _old_type="wireguard"
+        if [ -f "$LANDING_META/config.env" ]; then
+            _new_mode=$(awk -F= '$1 == "WG_MODE" { print $2; exit }' "$LANDING_META/config.env")
+            _new_port=$(awk -F= '$1 == "WG_PORT" { print $2; exit }' "$LANDING_META/config.env")
+            _new_type=$(awk -F= '$1 == "TUNNEL_TYPE" { print $2; exit }' "$LANDING_META/config.env")
+            case "$_new_type" in tcp) _new_proto="tcp" ;; *) _new_type="wireguard"; _new_proto="udp" ;; esac
+        fi
+        if [ -f "$LANDING_PENDING_DIR/meta/config.env" ]; then
+            _old_mode=$(awk -F= '$1 == "WG_MODE" { print $2; exit }' "$LANDING_PENDING_DIR/meta/config.env")
+            _old_port=$(awk -F= '$1 == "WG_PORT" { print $2; exit }' "$LANDING_PENDING_DIR/meta/config.env")
+            _old_type=$(awk -F= '$1 == "TUNNEL_TYPE" { print $2; exit }' "$LANDING_PENDING_DIR/meta/config.env")
+            case "$_old_type" in tcp) ;; *) _old_type="wireguard" ;; esac
+        fi
         service_stop
-        rm -rf "$LANDING_META"
+        if [ "$_new_mode" != "reverse" ] && validate_port "$_new_port" && \
+            { [ "$_old_mode" = "reverse" ] || [ "$_new_port" != "$_old_port" ] || [ "$_new_type" != "$_old_type" ]; }; then
+            close_ports "$_new_port" "$_new_proto"
+        fi
+        rm -rf "$LANDING_META" "$LANDING_TUNNEL_CERT_DIR"
         cp -a "$LANDING_PENDING_DIR/config" "$LANDING_CONFIG" && \
             cp -a "$LANDING_PENDING_DIR/meta" "$LANDING_META" || {
             echo -e "${RED}落地机旧配置恢复失败，备份保留在 ${LANDING_PENDING_DIR}${PLAIN}"
             return 1
         }
+        if [ -d "$LANDING_PENDING_DIR/tunnel-cert" ]; then
+            cp -a "$LANDING_PENDING_DIR/tunnel-cert" "$LANDING_TUNNEL_CERT_DIR" || {
+                echo -e "${RED}落地机旧隧道证书恢复失败，备份保留在 ${LANDING_PENDING_DIR}${PLAIN}"
+                return 1
+            }
+        fi
         read_config >/dev/null 2>&1 || true
         if [ -f "$LANDING_PENDING_DIR/was-active" ]; then
             service_start >/dev/null 2>&1 || true
@@ -3815,10 +3856,12 @@ remote_exit_uninstall() {
     check_root
     check_sys
     detect_init
-    if [ "$(installed_role 2>/dev/null)" = "relay" ]; then
-        echo -e "${RED}该机器是线路机，拒绝按落地机卸载${PLAIN}"
-        return 1
-    fi
+    case "$(installed_role 2>/dev/null)" in
+        relay|dualip)
+            echo -e "${RED}该机器是线路机 / 单机双 IP 节点，拒绝按落地机卸载${PLAIN}"
+            return 1
+            ;;
+    esac
     uninstall_landing_files
     echo -e "${GREEN}✓ 落地机上的落地端已卸载${PLAIN}"
 }
@@ -3886,7 +3929,7 @@ uninstall_landing_files() {
     rm -f "$LANDING_CONFIG" "$AUTO_UPDATE_LOG" "$WATCHDOG_LOG"
     rm -rf "$LANDING_META" "$LANDING_PENDING_DIR" "$LANDING_CERT_DIR" "$LANDING_TUNNEL_CERT_DIR"
     if [ -d "$LANDING_DIR" ]; then
-        _other_file=$(find "$LANDING_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print -quit 2>/dev/null)
+        _other_file=$(find "$LANDING_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print 2>/dev/null | head -n 1)
     fi
     if [ -z "$_other_file" ]; then
         rm -f "$SING_BOX_MANAGED_MARKER"
@@ -4983,7 +5026,10 @@ show_exit_role_info() {
     echo -e "\n${GREEN}本机角色：落地机（家宽机）${PLAIN}"
     echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
     service_is_active && echo -e "服务状态 : ${GREEN}运行中${PLAIN}" || echo -e "服务状态 : ${RED}已停止${PLAIN}"
-    if [ "$WG_MODE" = "reverse" ]; then
+    if [ "${TUNNEL_TYPE:-wireguard}" = "tcp" ]; then
+        echo -e "隧道类型 : ${YELLOW}AnyTLS TCP 隧道${PLAIN}"
+        echo -e "监听端口 : ${YELLOW}TCP ${WG_PORT}${PLAIN}"
+    elif [ "$WG_MODE" = "reverse" ]; then
         echo -e "隧道方向 : ${YELLOW}主动连接线路机 ${RELAY_HOST} UDP ${WG_PORT}${PLAIN}"
     else
         echo -e "监听端口 : ${YELLOW}UDP ${WG_PORT}${PLAIN}"
@@ -5046,7 +5092,9 @@ show_config() {
     fi
     _country=$(get_country_code "$EXIT_IPV4" "")
 
-    echo -e "\n${GREEN}家宽中转节点（$(relay_protocol_label) → WireGuard → 落地机）${PLAIN}"
+    local _tunnel_label="WireGuard"
+    [ "${TUNNEL_TYPE:-wireguard}" = "tcp" ] && _tunnel_label="AnyTLS TCP"
+    echo -e "\n${GREEN}家宽中转节点（$(relay_protocol_label) → ${_tunnel_label} → 落地机）${PLAIN}"
     echo -e "${SKYBLUE}─────────────────────────────────────────────${PLAIN}"
     [ -n "$PUBLIC_IP"   ] && echo -e "线路机 IPv4: ${YELLOW}${PUBLIC_IP}${PLAIN}"
     [ -n "$PUBLIC_IPV6" ] && echo -e "线路机 IPv6: ${YELLOW}${PUBLIC_IPV6}${PLAIN}"
@@ -5063,7 +5111,9 @@ show_config() {
     else
         echo -e "伪装 SNI  : ${YELLOW}${SERVER_NAME}:${HANDSHAKE_PORT}${PLAIN}"
     fi
-    if [ "$WG_MODE" = "reverse" ]; then
+    if [ "${TUNNEL_TYPE:-wireguard}" = "tcp" ]; then
+        echo -e "落地机    : ${YELLOW}${EXIT_HOST}${PLAIN}（TCP ${WG_PORT}）"
+    elif [ "$WG_MODE" = "reverse" ]; then
         echo -e "落地机    : ${YELLOW}${EXIT_HOST}${PLAIN}（主动连接本机 UDP ${WG_PORT}，落地机无需放行端口）"
     else
         echo -e "落地机    : ${YELLOW}${EXIT_HOST}${PLAIN}（UDP ${WG_PORT}）"
@@ -5390,10 +5440,12 @@ _upgrade_core_locked() {
         echo -e "${RED}无法备份现有 sing-box，已取消升级${PLAIN}"
         return 1
     }
+    local _realm_node_was_active=0
     service_is_active && _was_active=1 || true
     shared_service_is_active vless-server && _vless_was_active=1 || true
     shared_service_is_active anytls-server && _anytls_was_active=1 || true
     shared_service_is_active proxy-server && _proxy_was_active=1 || true
+    shared_service_is_active realm-node && _realm_node_was_active=1 || true
     if ! download_singbox; then
         mv -f "${SING_BOX_BIN}.bak" "$SING_BOX_BIN" 2>/dev/null || true
         MANAGED_SING_BOX="$_was_managed"
@@ -5409,19 +5461,22 @@ _upgrade_core_locked() {
     [ "$_vless_was_active" = "0" ] || shared_service_restart vless-server /usr/local/bin/vless-server || _restart_failed=1
     [ "$_anytls_was_active" = "0" ] || shared_service_restart anytls-server /usr/local/bin/anytls-server || _restart_failed=1
     [ "$_proxy_was_active" = "0" ] || shared_service_restart proxy-server /usr/local/bin/proxy-server || _restart_failed=1
-    if [ "$_was_active" = "1" ] || [ "$_vless_was_active" = "1" ] || [ "$_anytls_was_active" = "1" ] || [ "$_proxy_was_active" = "1" ]; then
+    [ "$_realm_node_was_active" = "0" ] || shared_service_restart realm-node /usr/local/bin/realm-node || _restart_failed=1
+    if [ "$_was_active" = "1" ] || [ "$_vless_was_active" = "1" ] || [ "$_anytls_was_active" = "1" ] || [ "$_proxy_was_active" = "1" ] || [ "$_realm_node_was_active" = "1" ]; then
         sleep 2
     fi
     [ "$_was_active" = "0" ] || wait_for_health || _restart_failed=1
     [ "$_vless_was_active" = "0" ] || shared_service_is_active vless-server || _restart_failed=1
     [ "$_anytls_was_active" = "0" ] || shared_service_is_active anytls-server || _restart_failed=1
     [ "$_proxy_was_active" = "0" ] || shared_service_is_active proxy-server || _restart_failed=1
+    [ "$_realm_node_was_active" = "0" ] || shared_service_is_active realm-node || _restart_failed=1
     if [ "$_restart_failed" = "1" ]; then
         mv -f "${SING_BOX_BIN}.bak" "$SING_BOX_BIN" 2>/dev/null || true
         [ "$_was_active" = "0" ] || service_restart || true
         [ "$_vless_was_active" = "0" ] || shared_service_restart vless-server /usr/local/bin/vless-server || true
         [ "$_anytls_was_active" = "0" ] || shared_service_restart anytls-server /usr/local/bin/anytls-server || true
         [ "$_proxy_was_active" = "0" ] || shared_service_restart proxy-server /usr/local/bin/proxy-server || true
+        [ "$_realm_node_was_active" = "0" ] || shared_service_restart realm-node /usr/local/bin/realm-node || true
         echo -e "${RED}升级后共享服务启动失败，已回滚${PLAIN}"
         return 1
     fi
@@ -5496,7 +5551,7 @@ setup_auto_update() {
     cat > "$AUTO_UPDATE_SCRIPT" <<'AUTOUPDATE_EOF'
 #!/bin/bash
 LOG_FILE=/var/log/landing-autoupdate.log
-TMP_SCRIPT=$(mktemp /tmp/landing-update-XXXXXX.sh) || exit 1
+TMP_SCRIPT=$(mktemp /tmp/landing-update-XXXXXX) || exit 1
 trap 'rm -f "$TMP_SCRIPT"' EXIT INT TERM
 {
   echo "[$(date '+%F %T')] 开始检查 sing-box 更新"
@@ -5920,7 +5975,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.6.3${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}Landing Relay Management Script${PLAIN} ${DIM}v2.6.4${PLAIN}"
         echo -e "  ${DIM}双机中转（WireGuard / TCP）· 单机双 IP 分流${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：AnyTLS Management Script
-# 版本：v2.6.3
+# 版本：v2.6.4
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 更新日期: 2026-12-12
+# 更新日期: 2026-12-26
 #
 # 支持系统: Debian / Ubuntu / CentOS / Rocky / Alma / Fedora / Arch / Alpine
 # 支持环境: 标准 VPS / NAT 机器 / IPv6 单栈 / 双栈机器
@@ -1075,15 +1075,21 @@ open_acme_challenge_ports() {
 }
 
 close_acme_challenge_ports() {
-    close_ports 80
-    close_ports 443
+    local _skip_listen="${1:-0}"
+    if [ "$_skip_listen" = "1" ]; then
+        [ "${LISTEN_PORT:-}" = "80" ] || close_ports 80
+        [ "${LISTEN_PORT:-}" = "443" ] || close_ports 443
+    else
+        close_ports 80
+        close_ports 443
+    fi
 }
 
 sync_acme_challenge_ports() {
     if [ "$CERT_MODE" = "acme" ]; then
         open_acme_challenge_ports
     else
-        close_acme_challenge_ports
+        close_acme_challenge_ports 1
     fi
 }
 
@@ -1728,10 +1734,14 @@ build_singbox_block_fragments() {
 apply_block_policy() {
     [ -f "$ANYTLS_CONFIG" ] && [ -f "$ANYTLS_META/config.env" ] || return 0
     read_config || return 1
-    local _bak="${ANYTLS_CONFIG}.block.bak" _was_active=0
-    cp -a "$ANYTLS_CONFIG" "$_bak" || return 1
+    local _bak="${ANYTLS_CONFIG}.block.bak" _meta_bak="${ANYTLS_META}/config.env.block.bak" _was_active=0
+    cp -a "$ANYTLS_CONFIG" "$_bak" && cp -a "$ANYTLS_META/config.env" "$_meta_bak" || {
+        rm -f "$_bak" "$_meta_bak"
+        return 1
+    }
     if ! write_config || ! check_config; then
         mv -f "$_bak" "$ANYTLS_CONFIG"
+        mv -f "$_meta_bak" "$ANYTLS_META/config.env"
         echo -e "${RED}AnyTLS 拦截规则校验失败，已恢复原配置${PLAIN}"
         return 1
     fi
@@ -1739,12 +1749,13 @@ apply_block_policy() {
     if [ "$_was_active" = "1" ]; then
         if ! service_restart || ! wait_for_health; then
             mv -f "$_bak" "$ANYTLS_CONFIG"
+            mv -f "$_meta_bak" "$ANYTLS_META/config.env"
             service_restart || true
             echo -e "${RED}AnyTLS 应用拦截规则后启动异常，已回滚${PLAIN}"
             return 1
         fi
     fi
-    rm -f "$_bak"
+    rm -f "$_bak" "$_meta_bak"
     echo -e "${GREEN}✓ AnyTLS 已同步服务端拦截规则${PLAIN}"
     return 0
 }
@@ -1863,7 +1874,15 @@ read_config() {
     [ -f "$ANYTLS_CONFIG" ] && [ -f "$ANYTLS_META/config.env" ] || return 1
     INGRESS_IP=""
     EGRESS_IP=""
-    while IFS='=' read -r _key _value; do
+    local _line _key _value
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            *=*)
+                _key="${_line%%=*}"
+                _value="${_line#*=}"
+                ;;
+            *) continue ;;
+        esac
         case "$_key" in
             LISTEN_PORT) LISTEN_PORT="$_value" ;;
             EXT_PORT) EXT_PORT="$_value" ;;
@@ -2295,6 +2314,32 @@ shared_landing_service_restart() {
     fi
 }
 
+shared_realm_node_service_is_active() {
+    if [ "$INIT_SYS" = "systemd" ]; then
+        systemctl is-active --quiet realm-node 2>/dev/null
+    elif [ "$INIT_SYS" = "openrc" ]; then
+        rc-service realm-node status 2>/dev/null | grep -q "started"
+    else
+        [ -f /var/run/realm-node.pid ] && kill -0 "$(cat /var/run/realm-node.pid)" 2>/dev/null
+    fi
+}
+
+shared_realm_node_service_restart() {
+    if [ "$INIT_SYS" = "systemd" ]; then
+        systemctl restart realm-node
+    elif [ "$INIT_SYS" = "openrc" ]; then
+        rc-service realm-node restart
+    else
+        [ -x /usr/local/bin/realm-node ] || return 1
+        if [ -f /var/run/realm-node.pid ]; then
+            kill "$(cat /var/run/realm-node.pid)" 2>/dev/null || true
+            rm -f /var/run/realm-node.pid
+        fi
+        nohup /usr/local/bin/realm-node >/var/log/realm-node.log 2>&1 &
+        echo $! > /var/run/realm-node.pid
+    fi
+}
+
 # 刷新/回写出站网卡绑定：网卡改名、WARP 切换或旧配置缺 bind_interface 时愈合。
 # $1=rewrite 时写回 JSON；否则只更新内存中的 BIND_INTERFACE。
 ensure_outbound_bind() {
@@ -2562,12 +2607,16 @@ change_config() {
         LISTEN_PORT="$_port"
     fi
 
-    read -r -p "对外端口 [当前 ${EXT_PORT:-$LISTEN_PORT}]: " _ext
-    if [ -n "$_ext" ]; then
-        validate_port "$_ext" || { echo -e "${RED}端口无效${PLAIN}"; sleep 2; return; }
-        EXT_PORT="$_ext"
+    if [ "$NAT_MODE" = "1" ]; then
+        read -r -p "对外端口 [当前 ${EXT_PORT:-$LISTEN_PORT}]: " _ext
+        if [ -n "$_ext" ]; then
+            validate_port "$_ext" || { echo -e "${RED}端口无效${PLAIN}"; sleep 2; return; }
+            EXT_PORT="$_ext"
+        fi
+        [ -z "$EXT_PORT" ] && EXT_PORT="$LISTEN_PORT"
+    else
+        EXT_PORT="$LISTEN_PORT"
     fi
-    [ -z "$EXT_PORT" ] && EXT_PORT="$LISTEN_PORT"
 
     read -r -p "连接密码 [留空保留原密码]: " _pass
     if [ -n "$_pass" ]; then
@@ -2604,6 +2653,8 @@ change_config() {
 
     if [ "$CERT_MODE" = "existing" ]; then
         validate_certificate_pair "$CERT_PATH" "$KEY_PATH" || {
+            rm -f "${ANYTLS_CONFIG}.bak" "$ANYTLS_META/config.env.bak" \
+                "$ANYTLS_META/public_ip.bak" "$ANYTLS_META/public_ipv6.bak"
             echo -e "${RED}当前证书与新 SNI 不匹配、即将过期或已失效${PLAIN}"
             return
         }
@@ -2782,7 +2833,7 @@ show_node() {
         v6|IPv6|ipv6) _ip_type="IPv6" ;;
         *)            _ip_type="IPv4" ;;
     esac
-    _country=$(get_country_code "$PUBLIC_IP" "$PUBLIC_IPV6")
+    _country=$(get_country_code "${EGRESS_IP:-$PUBLIC_IP}" "$PUBLIC_IPV6")
     _server_name=$(generate_server_name)
     _node=$(generate_node_name "$_country" "$_server_name" "AnyTLS" "$_ip_type")
 
@@ -2882,7 +2933,6 @@ show_config() {
     fi
     echo -e "密码 Pass : ${YELLOW}${PASSWORD}${PLAIN}"
     echo -e "伪装 SNI : ${YELLOW}${SERVER_NAME}${PLAIN}"
-    echo -e "TLS 指纹 : ${YELLOW}chrome${PLAIN}"
     if [ "$CERT_MODE" = "self_signed" ]; then
         echo -e "证书模式 : ${YELLOW}自签证书${PLAIN}"
         echo -e "通用 URI : ${YELLOW}insecure=1 / skip-cert-verify=true${PLAIN}"
@@ -2973,7 +3023,7 @@ _upgrade_core_locked() {
     get_latest_version || return 1
 
     local _current_version _latest_version _was_active=0 _shared_was_active=0 _proxy_was_active=0
-    local _landing_was_active=0 _restart_failed=0 _was_managed="$MANAGED_SING_BOX"
+    local _landing_was_active=0 _realm_node_was_active=0 _restart_failed=0 _was_managed="$MANAGED_SING_BOX"
     _current_version=$(get_installed_version)
     _latest_version="${LAST_VERSION_TAG#v}"
     if [ -n "$_current_version" ] && [ "$_current_version" = "$_latest_version" ]; then
@@ -2989,6 +3039,7 @@ _upgrade_core_locked() {
     shared_vless_service_is_active && _shared_was_active=1 || true
     shared_proxy_service_is_active && _proxy_was_active=1 || true
     shared_landing_service_is_active && _landing_was_active=1 || true
+    shared_realm_node_service_is_active && _realm_node_was_active=1 || true
     if ! download_anytls; then
         mv -f "${SING_BOX_BIN}.bak" "$SING_BOX_BIN" 2>/dev/null || true
         MANAGED_SING_BOX="$_was_managed"
@@ -3012,19 +3063,24 @@ _upgrade_core_locked() {
     if [ "$_landing_was_active" = "1" ]; then
         shared_landing_service_restart || _restart_failed=1
     fi
-    if [ "$_was_active" = "1" ] || [ "$_shared_was_active" = "1" ] || [ "$_proxy_was_active" = "1" ] || [ "$_landing_was_active" = "1" ]; then
+    if [ "$_realm_node_was_active" = "1" ]; then
+        shared_realm_node_service_restart || _restart_failed=1
+    fi
+    if [ "$_was_active" = "1" ] || [ "$_shared_was_active" = "1" ] || [ "$_proxy_was_active" = "1" ] || [ "$_landing_was_active" = "1" ] || [ "$_realm_node_was_active" = "1" ]; then
         sleep 2
     fi
     [ "$_was_active" = "0" ] || wait_for_health || _restart_failed=1
     [ "$_shared_was_active" = "0" ] || shared_vless_service_is_active || _restart_failed=1
     [ "$_proxy_was_active" = "0" ] || shared_proxy_service_is_active || _restart_failed=1
     [ "$_landing_was_active" = "0" ] || shared_landing_service_is_active || _restart_failed=1
+    [ "$_realm_node_was_active" = "0" ] || shared_realm_node_service_is_active || _restart_failed=1
     if [ "$_restart_failed" = "1" ]; then
         mv -f "${SING_BOX_BIN}.bak" "$SING_BOX_BIN" 2>/dev/null || true
         [ "$_was_active" = "0" ] || service_restart || true
         [ "$_shared_was_active" = "0" ] || shared_vless_service_restart || true
         [ "$_proxy_was_active" = "0" ] || shared_proxy_service_restart || true
         [ "$_landing_was_active" = "0" ] || shared_landing_service_restart || true
+        [ "$_realm_node_was_active" = "0" ] || shared_realm_node_service_restart || true
         echo -e "${RED}升级后共享服务启动失败，已回滚${PLAIN}"
         return 1
     fi
@@ -3072,7 +3128,7 @@ uninstall_anytls() {
     rm -f "$ANYTLS_CONFIG" "$AUTO_UPDATE_LOG"
     rm -rf "$ANYTLS_META" "$ANYTLS_CERT_DIR"
     if [ -d "$ANYTLS_DIR" ]; then
-        _other_file=$(find "$ANYTLS_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print -quit 2>/dev/null)
+        _other_file=$(find "$ANYTLS_DIR" -mindepth 1 -maxdepth 1 ! -name '.singbox-tools-managed' -print 2>/dev/null | head -n 1)
     fi
     if [ -z "$_other_file" ]; then
         rm -f "$SING_BOX_MANAGED_MARKER"
@@ -3091,7 +3147,7 @@ setup_auto_update() {
     cat > "$AUTO_UPDATE_SCRIPT" <<'AUTOUPDATE_EOF'
 #!/bin/bash
 LOG_FILE=/var/log/anytls-autoupdate.log
-TMP_SCRIPT=$(mktemp /tmp/anytls-update-XXXXXX.sh) || exit 1
+TMP_SCRIPT=$(mktemp /tmp/anytls-update-XXXXXX) || exit 1
 trap 'rm -f "$TMP_SCRIPT"' EXIT INT TERM
 {
   echo "[$(date '+%F %T')] 开始检查 sing-box 更新"
@@ -3274,7 +3330,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
-        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.6.3${PLAIN}"
+        echo -e "  ${GREEN}${BOLD}AnyTLS Management Script${PLAIN} ${DIM}v2.6.4${PLAIN}"
         echo -e "  ${DIM}sing-box native AnyTLS inbound${PLAIN}"
         echo -e "${SKYBLUE}${BOLD}================================================${PLAIN}"
         echo -e "  项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"

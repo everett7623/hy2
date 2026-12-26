@@ -394,4 +394,28 @@ list_local_public_ipv4s | grep -qx '203.0.113.20 eth0'
 list_local_public_ipv4s | grep -qx '198.51.100.30 eth0'
 )
 
+# Quantumult X IPv6 导出必须带方括号；read_config_vars 必须恢复 HAS_IPV6=1 与 LISTEN_PORT 兜底
+(
+METHOD=aes-256-gcm; PASSWORD=testpass
+_qx=$(export_quantumultx_ss '2001:db8::1' 8388 'node')
+printf '%s\n' "$_qx" | grep -qF 'shadowsocks=[2001:db8::1]:8388,'
+_sd=$(mktemp -d)
+trap 'rm -rf "$_sd"' EXIT
+SS_CONFIG="$_sd/config.json"; SS_META="$_sd/meta"
+mkdir -p "$SS_META"
+cat > "$SS_CONFIG" <<'JSON'
+{
+    "server": "::",
+    "server_port": 28388,
+    "password": "testpass",
+    "method": "aes-256-gcm"
+}
+JSON
+printf '2001:db8::1\n' > "$SS_META/public_ipv6"
+HAS_IPV6=0; LISTEN_PORT=""; EXT_PORT=""
+read_config_vars
+[ "$HAS_IPV6" = "1" ]
+[ "$LISTEN_PORT" = "28388" ]
+)
+
 echo 'Shadowsocks network validation passed.'

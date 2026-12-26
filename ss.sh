@@ -1,10 +1,10 @@
 #!/bin/bash
 #====================================================================================
 # 项目：Shadowsocks-Rust Management Script
-# 版本：v2.6.3
+# 版本：v2.6.4
 # GitHub: https://github.com/everett7623/hy2
 # VPS 测评: https://vpsknow.com
-# 更新日期: 2026-12-12
+# 更新日期: 2026-12-26
 #
 # 支持系统: 完美兼容 Debian, Ubuntu, CentOS, Rocky, Alma, Alpine, Arch 等
 # 支持环境: 标准 VPS / NAT 机器 / 极简系统环境 / GLIBC 免疫
@@ -1125,7 +1125,7 @@ download_ss() {
 
     local _url="https://github.com/shadowsocks/shadowsocks-rust/releases/download/${LAST_VERSION}/shadowsocks-${LAST_VERSION}.${_arch}.tar.xz"
     local _tmp_archive _tmp_dir
-    _tmp_archive=$(mktemp "$(disk_tmp_dir)/ss-rust-XXXXXX.tar.xz" 2>/dev/null) || {
+    _tmp_archive=$(mktemp "$(disk_tmp_dir)/ss-rust-archive-XXXXXX" 2>/dev/null) || {
         echo -e "${RED}无法创建下载临时文件${PLAIN}"
         return 1
     }
@@ -1369,13 +1369,14 @@ _upgrade_ss_locked() {
 
     echo -e "${YELLOW}开始升级: ${_cur_ver:-未知} → ${LAST_VERSION}${PLAIN}"
 
-    local _was_active=0
+    local _was_active=0 _upgrade_rc=0
+    read_config_vars >/dev/null 2>&1 || true
     service_is_active && _was_active=1 || true
 
     # 备份旧二进制，下载/启动失败时回滚
     cp "$SS_BIN" "${SS_BIN}.bak" 2>/dev/null || {
         echo -e "${RED}无法备份当前二进制，取消升级${PLAIN}"
-        return
+        return 1
     }
 
     if download_ss; then
@@ -1390,17 +1391,20 @@ _upgrade_ss_locked() {
         else
             echo -e "${RED}✗ 升级后服务启动失败，回滚中...${PLAIN}"
             mv "${SS_BIN}.bak" "$SS_BIN"
-            [ "$_was_active" = "0" ] || service_restart
+            [ "$_was_active" = "0" ] || service_restart || true
             echo -e "${YELLOW}已回滚至旧版本 ${_cur_ver}${PLAIN}"
             service_logs
+            _upgrade_rc=1
         fi
     else
         echo -e "${RED}✗ 下载失败，回滚中...${PLAIN}"
         mv "${SS_BIN}.bak" "$SS_BIN"
-        [ "$_was_active" = "0" ] || service_restart
+        [ "$_was_active" = "0" ] || service_restart || true
         echo -e "${YELLOW}已回滚至旧版本 ${_cur_ver}${PLAIN}"
+        _upgrade_rc=1
     fi
     sleep 2
+    return "$_upgrade_rc"
 }
 
 # ============================================================
@@ -1681,8 +1685,9 @@ export_shadowrocket_ss() {
 }
 
 export_quantumultx_ss() {
-    local _server="$1" _port="$2" _node="$3"
-    printf 'shadowsocks=%s:%s, method=%s, password=%s, fast-open=false, udp-relay=true, tag=%s' "$_server" "$_port" "$METHOD" "$PASSWORD" "$_node"
+    local _server="$1" _port="$2" _node="$3" _host
+    _host=$(format_ipv6_for_uri "$_server")
+    printf 'shadowsocks=%s:%s, method=%s, password=%s, fast-open=false, udp-relay=true, tag=%s' "$_host" "$_port" "$METHOD" "$PASSWORD" "$_node"
 }
 
 # ============================================================
@@ -1695,23 +1700,29 @@ read_config_vars() {
     INGRESS_IP=""
     EGRESS_IP=""
     if [ -d "$SS_META" ]; then
-        NAT_MODE=$(cat "$SS_META/nat_mode"       2>/dev/null); NAT_MODE=${NAT_MODE:-0}
-        EXT_PORT=$(cat "$SS_META/ext_port"       2>/dev/null)
-        LISTEN_PORT=$(cat "$SS_META/listen_port" 2>/dev/null)
-        PASSWORD=$(cat "$SS_META/password"       2>/dev/null)
-        METHOD=$(cat "$SS_META/method"           2>/dev/null)
-        PUBLIC_IP=$(cat "$SS_META/public_ip"     2>/dev/null)
-        PUBLIC_IPV6=$(cat "$SS_META/public_ipv6" 2>/dev/null)
+        NAT_MODE=$(cat "$SS_META/nat_mode"       2>/dev/null || true); NAT_MODE=${NAT_MODE:-0}
+        EXT_PORT=$(cat "$SS_META/ext_port"       2>/dev/null || true)
+        LISTEN_PORT=$(cat "$SS_META/listen_port" 2>/dev/null || true)
+        PASSWORD=$(cat "$SS_META/password"       2>/dev/null || true)
+        METHOD=$(cat "$SS_META/method"           2>/dev/null || true)
+        PUBLIC_IP=$(cat "$SS_META/public_ip"     2>/dev/null || true)
+        PUBLIC_IPV6=$(cat "$SS_META/public_ipv6" 2>/dev/null || true)
         INGRESS_IP=$(cat "$SS_META/ingress_ip"   2>/dev/null || true)
         EGRESS_IP=$(cat "$SS_META/egress_ip"     2>/dev/null || true)
     fi
 
     # 兜底：从配置文件解析
-    [[ -z "$EXT_PORT"  ]] && EXT_PORT=$(grep '"server_port"' "$SS_CONFIG" | grep -oE '[0-9]+' | head -1)
-    [[ -z "$PASSWORD"  ]] && PASSWORD=$(grep '"password"' "$SS_CONFIG" | awk -F'"' '{print $4}' | head -1)
-    [[ -z "$METHOD"    ]] && METHOD=$(grep '"method"' "$SS_CONFIG" | awk -F'"' '{print $4}' | head -1)
+    [[ -z "$EXT_PORT"    ]] && EXT_PORT=$(grep '"server_port"' "$SS_CONFIG" | grep -oE '[0-9]+' | head -1)
+    [[ -z "$LISTEN_PORT" ]] && LISTEN_PORT=$(grep '"server_port"' "$SS_CONFIG" | grep -oE '[0-9]+' | head -1)
+    [[ -z "$PASSWORD"    ]] && PASSWORD=$(grep '"password"' "$SS_CONFIG" | awk -F'"' '{print $4}' | head -1)
+    [[ -z "$METHOD"      ]] && METHOD=$(grep '"method"' "$SS_CONFIG" | awk -F'"' '{print $4}' | head -1)
     [ -z "$INGRESS_IP" ] || is_valid_ipv4 "$INGRESS_IP" || INGRESS_IP=""
     [ -z "$EGRESS_IP" ] || is_valid_ipv4 "$EGRESS_IP" || EGRESS_IP=""
+
+    # 恢复双栈/IPv6 标记，避免 modify_config 重写配置时将 "::" 误降级为 "0.0.0.0" 或漏写 ip6tables
+    if [ -z "${INGRESS_IP:-}" ] && { [ -n "${PUBLIC_IPV6:-}" ] || grep -qE '"server"[[:space:]]*:[[:space:]]*"::"' "$SS_CONFIG" 2>/dev/null; }; then
+        HAS_IPV6=1
+    fi
 
     WARP_ACTIVE=0
     DEFAULT_EGRESS_IPV4=""
@@ -1756,7 +1767,7 @@ show_node() {
         v6|IPv6|ipv6) _ip_type="IPv6" ;;
         *)            _ip_type="IPv4" ;;
     esac
-    _country=$(get_country_code "$PUBLIC_IP" "$PUBLIC_IPV6")
+    _country=$(get_country_code "${EGRESS_IP:-$PUBLIC_IP}" "$PUBLIC_IPV6")
     _server_name=$(generate_server_name)
     _node=$(generate_node_name "$_country" "$_server_name" "Shadowsocks" "$_ip_type")
     _uri=$(export_uri_ss "$_ip" "$_port" "$_node")
@@ -1922,13 +1933,19 @@ test_connection() {
         echo -e "${YELLOW}无法检测${PLAIN}"
     fi
 
-    # 本机回环测试
-    echo -ne "  本机回环连通 (TCP 127.0.0.1:${LISTEN_PORT}): "
+    # 本机连通测试（双 IP 绑定入口地址时探测 INGRESS_IP，纯 IPv6 时探测 ::1）
+    local _probe_host="127.0.0.1"
+    if [ -n "${INGRESS_IP:-}" ]; then
+        _probe_host="$INGRESS_IP"
+    elif [ -z "${PUBLIC_IP:-}" ] && [ -n "${PUBLIC_IPV6:-}" ]; then
+        _probe_host="::1"
+    fi
+    echo -ne "  本机回环连通 (TCP ${_probe_host}:${LISTEN_PORT}): "
     if command -v nc >/dev/null 2>&1; then
-        nc -z -w3 127.0.0.1 "$LISTEN_PORT" 2>/dev/null \
+        nc -z -w3 "$_probe_host" "$LISTEN_PORT" 2>/dev/null \
             && echo -e "${GREEN}通${PLAIN}" || echo -e "${RED}不通${PLAIN}"
-    elif command -v bash >/dev/null 2>&1; then
-        (echo >/dev/tcp/127.0.0.1/"$LISTEN_PORT") 2>/dev/null \
+    elif [ "$_probe_host" != "::1" ] && command -v bash >/dev/null 2>&1; then
+        (echo >/dev/tcp/"$_probe_host"/"$LISTEN_PORT") 2>/dev/null \
             && echo -e "${GREEN}通${PLAIN}" || echo -e "${RED}不通${PLAIN}"
     else
         echo -e "${YELLOW}无法检测${PLAIN}"
@@ -2204,7 +2221,7 @@ main() {
     echo "[$TIMESTAMP] 发现新版本: $_current → $_latest，开始更新..." >> "$LOG"
 
     _url="https://github.com/shadowsocks/shadowsocks-rust/releases/download/${_latest}/shadowsocks-${_latest}.${_arch}.tar.xz"
-    _tmp_a=$(mktemp "$(disk_tmp_dir)/ss-rust-XXXXXX.tar.xz" 2>/dev/null)
+    _tmp_a=$(mktemp "$(disk_tmp_dir)/ss-rust-archive-XXXXXX" 2>/dev/null)
     _tmp_dir=$(mktemp -d "$(disk_tmp_dir)/ss-rust-XXXXXX" 2>/dev/null)
     if [ -n "$_tmp_a" ] && [ -n "$_tmp_dir" ] && \
        download_file "$_url" "$_tmp_a" && \
@@ -2429,7 +2446,7 @@ main_menu() {
         fi
 
         echo -e "${SKYBLUE}===============================================${PLAIN}"
-        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.6.3${PLAIN}"
+        echo -e "${GREEN}  Shadowsocks-Rust Management Script v2.6.4${PLAIN}"
         echo -e "${SKYBLUE}===============================================${PLAIN}"
         echo -e " 项目地址: ${YELLOW}https://github.com/everett7623/hy2${PLAIN}"
         echo -e "${SKYBLUE}───────────────────────────────────────────────${PLAIN}"

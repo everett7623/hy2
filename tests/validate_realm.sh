@@ -37,6 +37,10 @@ grep -q 'use_udp = false' "$REALM_CONFIG"
 grep -q 'no_tcp = false' "$REALM_CONFIG"
 grep -q 'listen = "0.0.0.0:41000"' "$REALM_CONFIG"
 grep -q 'remote = "198.51.100.8:42000"' "$REALM_CONFIG"
+LISTEN_HOST="::"
+write_realm_config
+grep -q 'listen = "\[::\]:41000"' "$REALM_CONFIG"
+[ "$(RELEASE=debian realm_asset_names amd64 | head -n 1)" = "realm-x86_64-unknown-linux-musl.tar.gz" ]
 
 NODE_PROTO=anytls
 ANYTLS_PASSWORD=Ab12Cd34Ef56Gh78Ij90Kl12
